@@ -1,9 +1,11 @@
 # API documentation
 
-The full `rustdoc` reference is published alongside this book:
+The full `rustdoc` reference for the `main` branch is published alongside this
+book:
 
-<a href="../api/pyroxide/index.html">pyroxide API documentation</a>
+<a href="api/pyroxide/index.html">pyroxide API documentation</a>
 
+Released versions are documented on [docs.rs](https://docs.rs/pyroxide).
 Locally:
 
 ```
@@ -16,9 +18,11 @@ Key entry points:
 |---|---|
 | `pyroxide::prelude::*` | everything needed to write and fit a model |
 | `pyroxide::model::{Model, Handler}` | the model interface |
+| `pyroxide::model::{Tracer, LogDensity, Predictive}` | handlers: tracing, log density, predictive simulation |
 | `pyroxide::dist` | distributions |
-| `pyroxide::infer::{HmcKernel, MetropolisHastings, MCMC, Samples}` | inference |
+| `pyroxide::infer::{HmcKernel, MAMS, BarkerMH, AIES, ESS, MetropolisHastings}` | MCMC kernels |
+| `pyroxide::infer::{MCMC, Samples}` | the MCMC driver and its output |
+| `pyroxide::infer::svi` | `SVI`, autoguides, optimizers |
 | `pyroxide::infer::{Potential, FnPotential, ModelPotential}` | the model/inference boundary |
-| `pyroxide::model::Predictive` | prior and posterior predictive simulation |
-| `pyroxide::diagnostics` | ESS, R-hat, HPDI |
+| `pyroxide::diagnostics` | ESS, R-hat, HPDI, summary tables |
 | `pyroxide::ad` | the autodiff tape and fused vector operations |

@@ -4,12 +4,14 @@
 
 pyroxide lets you write a Bayesian model as an ordinary Rust generative
 program and fit it with the No-U-Turn Sampler (NUTS), Hamiltonian Monte Carlo,
-or adaptive Metropolis–Hastings. It re-creates the core of
-[NumPyro](https://github.com/pyro-ppl/numpyro) without JAX:
+the adjusted microcanonical sampler (MAMS), Barker MH, ensemble samplers,
+adaptive Metropolis–Hastings, or stochastic variational inference. It
+re-creates the core of [NumPyro](https://github.com/pyro-ppl/numpyro) without
+JAX:
 
 * a Stan-style reverse-mode autodiff tape, with one tape node per distribution
   site regardless of plate size;
-* 20 distributions with analytic gradients, checked against SciPy and finite
+* 22 distributions with analytic gradients, checked against SciPy and finite
   differences;
 * Pyro-style effect handlers, so the same model code is traced, differentiated,
   and used for predictive simulation;
@@ -47,6 +49,9 @@ samples.print_summary();
 
 * **User guide** — how to install pyroxide, write models, choose distributions,
   run inference, and check results.
+* **Tutorials** — worked examples ported from NumPyro's gallery, each a
+  runnable program with its real output, downloadable as a Cargo project or a
+  Jupyter notebook.
 * **Design** — why pyroxide looks the way it does: the model-syntax decision,
   the autodiff strategy, and how models stay decoupled from inference.
 * **Benchmarks** — pyroxide against NumPyro on identical models.
@@ -54,9 +59,10 @@ samples.print_summary();
 
 ## Status
 
-The two MCMC algorithms, the distribution library and the model layer are
-complete and tested (unit tests, end-to-end posterior tests ported from
-NumPyro, doctests). Not yet available: variational inference, discrete latent
-enumeration, a broadcasting shape system, GPU execution.
+Seven MCMC kernels, SVI with autoguides and minibatching, 22 distributions,
+the model layer and predictive simulation are implemented and tested (unit
+tests, end-to-end posterior tests ported from NumPyro, doctests). Not yet
+available: discrete latent enumeration, a broadcasting shape system, GPU
+execution. See [the comparison with NumPyro, Pyro and Stan](https://github.com/jpchen/pyroxide/blob/main/docs/COMPARISON.md).
 
 pyroxide is Apache-2.0 licensed. Source: <https://github.com/jpchen/pyroxide>.

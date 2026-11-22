@@ -13,5 +13,26 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
-      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --release
+
+  # The API reference, every tutorial (each is run, and its output captured
+  # into the book) and the book itself. A tutorial that stops compiling or
+  # panics fails this job.
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: mdbook@0.5.4
+      - name: API docs (warnings are errors)
+        run: cargo doc --no-deps -p pyroxide
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - name: Run tutorials
+        run: python3 tutorials/build.py
+      - name: Build book
+        run: mdbook build book

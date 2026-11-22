@@ -11,11 +11,15 @@ NumPyro's NUTS (iterative tree building, Stan windowed adaptation, dense/diagona
 mass matrices). No JIT compilation step, no Python, no runtime dependencies
 beyond `rand`, `rayon` and `rustfft`.
 
-* **Book**: user guide, design notes and API reference: `mdbook build book`
-  (then open `target/book/index.html`). `.github/workflows/docs.yml` deploys it
-  with the rustdoc reference to GitHub Pages; run it once the repository is
-  public (GitHub Pages is not available on private repositories under the free
-  plan).
+* **Documentation**: <https://jpchen.github.io/pyroxide/> — the user guide,
+  [tutorials](https://jpchen.github.io/pyroxide/tutorials.html) ported from
+  NumPyro's gallery (each a runnable program with its real output, downloadable
+  as a Cargo project or a Jupyter notebook), and the
+  [API reference](https://jpchen.github.io/pyroxide/api/pyroxide/). Built and
+  deployed by `.github/workflows/docs.yml` on every push to `main`. Locally:
+  `python3 tutorials/build.py && mdbook build book`.
+* **Tutorials plan**: [`docs/TUTORIALS.md`](docs/TUTORIALS.md) — every NumPyro
+  tutorial and example, what it needs, and its status.
 * **Design**: [`docs/DESIGN.md`](docs/DESIGN.md) — goals, the model-syntax
   decision, every layer explained, tensor/AD backend exploration, the SVI plan,
   and SMC without coroutines.
