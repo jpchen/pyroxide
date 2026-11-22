@@ -1,0 +1,18 @@
+[package]
+name = "pyroxide-tutorials"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Runnable tutorials for pyroxide; each binary in src/bin is one tutorial."
+
+# Every tutorial is self-contained (it depends only on these crates and its
+# data file) so that it can be downloaded and run on its own.
+[dependencies]
+pyroxide = { path = ".." }
+rand = "0.9"
+rand_distr = "0.5"
+
+# Index loops read more clearly than iterator chains in numerical tutorial code
+# (the library allows this lint crate-wide for the same reason).
+[lints.clippy]
+needless_range_loop = "allow"

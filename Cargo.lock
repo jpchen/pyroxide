@@ -147,6 +147,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pyroxide-tutorials"
+version = "0.0.0"
+dependencies = [
+ "pyroxide",
+ "rand",
+ "rand_distr",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"

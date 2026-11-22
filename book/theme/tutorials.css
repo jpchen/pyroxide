@@ -1,0 +1,13 @@
+/* Tutorial pages: download links and captured program output. */
+.tutorial-links {
+    font-size: 0.9em;
+    padding: 0.5em 0.8em;
+    border-left: 3px solid var(--links);
+    background: var(--quote-bg);
+}
+.tutorial-output pre {
+    border-left: 3px solid var(--sidebar-active);
+}
+.tutorial-output pre > code {
+    font-size: 0.85em;
+}

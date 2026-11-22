@@ -2,11 +2,19 @@
 name = "pyroxide"
 version = "0.1.0"
 edition = "2021"
-description = "A fast, decoupled probabilistic programming library for Rust: NUTS/HMC and Metropolis-Hastings with reverse-mode autodiff."
+description = "Fast, decoupled probabilistic programming in Rust: NUTS, HMC, MAMS, ensemble samplers and SVI over a reverse-mode autodiff tape."
 license = "Apache-2.0"
 repository = "https://github.com/jpchen/pyroxide"
+homepage = "https://jpchen.github.io/pyroxide/"
+documentation = "https://docs.rs/pyroxide"
+readme = "README.md"
 keywords = ["bayesian", "mcmc", "nuts", "hmc", "probabilistic-programming"]
 categories = ["science", "mathematics"]
+# Keep the published crate small: benchmarks, the book and CI are repo-only.
+exclude = ["benchmarks/", "book/", ".github/", "docs/", "tutorials/"]
+
+[workspace]
+members = [".", "tutorials"]
 
 [dependencies]
 rand = "0.9"

@@ -1,0 +1,18 @@
+# Executes a tutorial notebook with the evcxr library, one cell per
+# `CommandContext::execute` call, as the evcxr Jupyter kernel does. Used by
+# `tutorials/build.py --check-notebooks`. A separate workspace: evcxr is a large
+# dependency that the library and tutorials do not need.
+#
+# Cargo.lock comes from evcxr_repl 0.22; newer versions of evcxr's
+# rust-analyzer dependencies do not compile against evcxr 0.22.
+[package]
+name = "nbcheck"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+evcxr = "=0.22.0"
+serde_json = "1"
