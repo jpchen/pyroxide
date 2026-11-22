@@ -13,8 +13,11 @@ use crate::linalg;
 /// adapting a parameter (here `log step_size`).
 #[derive(Clone, Debug)]
 pub struct DualAveraging {
+    /// Iteration offset that damps early updates (default `10`).
     pub t0: f64,
+    /// Exponent of the iterate-averaging weights `t^-kappa` (default `0.75`).
     pub kappa: f64,
+    /// Step-size scale of the primal update (default `0.05`).
     pub gamma: f64,
     x_t: f64,
     x_avg: f64,
@@ -30,6 +33,7 @@ impl DualAveraging {
         Self::with_params(prox_center, 10.0, 0.75, 0.05)
     }
 
+    /// Dual averaging with explicit hyperparameters, shrinking toward `prox_center`.
     pub fn with_params(prox_center: f64, t0: f64, kappa: f64, gamma: f64) -> Self {
         DualAveraging {
             t0,
@@ -75,6 +79,8 @@ pub struct Welford {
 }
 
 impl Welford {
+    /// Estimator for `dim`-dimensional samples: variances only if `diagonal`,
+    /// otherwise the full covariance.
     pub fn new(dim: usize, diagonal: bool) -> Self {
         Welford {
             diagonal,
@@ -85,10 +91,12 @@ impl Welford {
         }
     }
 
+    /// Number of samples seen.
     pub fn count(&self) -> usize {
         self.count
     }
 
+    /// Incorporate one sample (length `dim`).
     pub fn update(&mut self, sample: &[f64]) {
         debug_assert_eq!(sample.len(), self.dim);
         self.count += 1;
@@ -146,7 +154,9 @@ impl Welford {
 /// A contiguous window `[start, end]` (inclusive) of warmup iterations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AdaptWindow {
+    /// First iteration of the window.
     pub start: usize,
+    /// Last iteration of the window (inclusive).
     pub end: usize,
 }
 
@@ -200,13 +210,16 @@ pub fn build_adaptation_schedule(num_steps: usize) -> Vec<AdaptWindow> {
 /// diagonal or dense.
 #[derive(Clone, Debug)]
 pub enum MassMatrix {
+    /// Diagonal mass matrix.
     Diag {
         /// Inverse mass matrix diagonal `M^{-1}`.
         inv: Vec<f64>,
         /// `sqrt(M) = 1 / sqrt(M^{-1})`, for drawing momenta.
         sqrt_mass: Vec<f64>,
     },
+    /// Dense mass matrix.
     Dense {
+        /// Dimension of the state.
         dim: usize,
         /// Row-major inverse mass matrix `M^{-1}`.
         inv: Vec<f64>,
@@ -217,6 +230,7 @@ pub enum MassMatrix {
 }
 
 impl MassMatrix {
+    /// The identity, diagonal or dense.
     pub fn identity(dim: usize, dense: bool) -> Self {
         if dense {
             let mut inv = vec![0.0; dim * dim];
@@ -249,6 +263,7 @@ impl MassMatrix {
         }
     }
 
+    /// Dimension of the state.
     pub fn dim(&self) -> usize {
         match self {
             MassMatrix::Diag { inv, .. } => inv.len(),
@@ -256,6 +271,7 @@ impl MassMatrix {
         }
     }
 
+    /// True for a dense mass matrix.
     pub fn is_dense(&self) -> bool {
         matches!(self, MassMatrix::Dense { .. })
     }
@@ -323,10 +339,16 @@ impl MassMatrix {
 /// Configuration for [`WarmupAdapter`].
 #[derive(Clone, Debug)]
 pub struct AdaptConfig {
+    /// Adapt the step size by dual averaging.
     pub adapt_step_size: bool,
+    /// Adapt the mass matrix at the end of each slow window.
     pub adapt_mass_matrix: bool,
+    /// Estimate a dense mass matrix instead of a diagonal one.
     pub dense_mass: bool,
+    /// Target acceptance probability for dual averaging.
     pub target_accept_prob: f64,
+    /// Shrink the estimated covariance toward a small multiple of the identity
+    /// (Stan's regularization).
     pub regularize_mass_matrix: bool,
     /// Dual averaging shrinks the log step size toward `log(multiplier *
     /// step_size)` at the start of each window. Hoffman & Gelman recommend 10
@@ -364,7 +386,9 @@ pub struct WarmupAdapter {
     window_idx: usize,
     da: DualAveraging,
     welford: Welford,
+    /// Current step size.
     pub step_size: f64,
+    /// Current mass matrix.
     pub mass: MassMatrix,
 }
 
@@ -411,10 +435,12 @@ impl WarmupAdapter {
         }
     }
 
+    /// The windowed warmup schedule.
     pub fn schedule(&self) -> &[AdaptWindow] {
         &self.schedule
     }
 
+    /// Index of the current window in [`schedule`](Self::schedule).
     pub fn window_idx(&self) -> usize {
         self.window_idx
     }

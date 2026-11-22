@@ -18,6 +18,7 @@ pub type ChainRng = Xoshiro256PlusPlus;
 /// Kernels are shared (immutably) across chains; all per-chain mutable state,
 /// including adaptation state and scratch buffers, lives in `State`.
 pub trait Kernel: Sync {
+    /// Per-chain mutable state: position, adaptation state and scratch buffers.
     type State: Send + Clone;
 
     /// The target potential (used for initialization and postprocessing).
@@ -63,7 +64,10 @@ pub trait Kernel: Sync {
 pub enum InitStrategy {
     /// Uniform in `(-radius, radius)` on every unconstrained coordinate
     /// (numpyro's default, `radius = 2`).
-    Uniform { radius: f64 },
+    Uniform {
+        /// Half-width of the initialization box.
+        radius: f64,
+    },
     /// Start every chain at the given constrained values; unspecified sites
     /// are drawn uniformly as in `Uniform { radius: 2 }`.
     Value(HashMap<String, Vec<f64>>),
@@ -81,12 +85,16 @@ impl Default for InitStrategy {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Array {
     data: Vec<f64>,
+    /// Number of chains.
     pub chains: usize,
+    /// Draws per chain.
     pub draws: usize,
+    /// Scalars per draw.
     pub len: usize,
 }
 
 impl Array {
+    /// A zero-filled array.
     pub fn new(chains: usize, draws: usize, len: usize) -> Self {
         Array {
             data: vec![0.0; chains * draws * len],
@@ -202,7 +210,9 @@ pub struct Samples {
     pub sites: Vec<(String, Array)>,
     /// Kernel diagnostics per iteration (e.g. `accept_prob`, `num_steps`).
     pub extras: Vec<(String, Array)>,
+    /// Number of chains (walkers, for ensemble kernels).
     pub num_chains: usize,
+    /// Draws per chain (including warmup draws when they were collected).
     pub num_samples: usize,
 }
 
@@ -213,6 +223,7 @@ impl Samples {
             .unwrap_or_else(|| panic!("no site named '{name}'; sites: {:?}", self.site_names()))
     }
 
+    /// Samples of a site, or `None` if there is no site with this name.
     pub fn try_get(&self, name: &str) -> Option<&Array> {
         self.sites.iter().find(|(n, _)| n == name).map(|(_, a)| a)
     }
@@ -226,6 +237,7 @@ impl Samples {
             .unwrap_or_else(|| panic!("no diagnostic named '{name}'"))
     }
 
+    /// Names of every site, in program order.
     pub fn site_names(&self) -> Vec<&str> {
         self.sites.iter().map(|(n, _)| n.as_str()).collect()
     }
@@ -265,10 +277,16 @@ impl Samples {
 /// samples.print_summary();
 /// ```
 pub struct MCMC<K: Kernel> {
+    /// The transition kernel, shared by all chains.
     pub kernel: K,
+    /// Warmup (adaptation) iterations per chain; these draws are discarded
+    /// unless [`collect_warmup`](Self::collect_warmup) is set.
     pub num_warmup: usize,
+    /// Post-warmup draws kept per chain.
     pub num_samples: usize,
+    /// Number of chains (default `1`); see [`num_chains`](Self::num_chains).
     pub num_chains: usize,
+    /// How each chain's initial point is chosen.
     pub init: InitStrategy,
     /// Keep warmup draws in the output (they precede the post-warmup draws).
     pub collect_warmup: bool,
@@ -279,6 +297,9 @@ pub struct MCMC<K: Kernel> {
 }
 
 impl<K: Kernel> MCMC<K> {
+    /// Run `kernel` for `num_warmup` adaptation iterations followed by
+    /// `num_samples` kept draws, on one chain, initialized with
+    /// [`InitStrategy::Uniform`] of radius 2.
     pub fn new(kernel: K, num_warmup: usize, num_samples: usize) -> Self {
         MCMC {
             kernel,
@@ -291,10 +312,14 @@ impl<K: Kernel> MCMC<K> {
             parallel: true,
         }
     }
+    /// Number of chains (default `1`). For ensemble kernels this is the number
+    /// of walkers, rounded up to an even number; left at `1` it defaults to
+    /// `max(4, 2 * dim)`.
     pub fn num_chains(mut self, n: usize) -> Self {
         self.num_chains = n;
         self
     }
+    /// How to choose each chain's initial point.
     pub fn init_strategy(mut self, s: InitStrategy) -> Self {
         self.init = s;
         self
@@ -304,14 +329,18 @@ impl<K: Kernel> MCMC<K> {
         self.init = InitStrategy::Value(values);
         self
     }
+    /// Keep warmup draws in the output (default `false`).
     pub fn collect_warmup(mut self, b: bool) -> Self {
         self.collect_warmup = b;
         self
     }
+    /// Print a one-line progress report per chain and phase (default `false`).
     pub fn progress(mut self, b: bool) -> Self {
         self.progress = b;
         self
     }
+    /// Run chains in parallel with rayon (default `true`). Results are identical
+    /// either way: each chain has its own seeded RNG.
     pub fn parallel(mut self, b: bool) -> Self {
         self.parallel = b;
         self

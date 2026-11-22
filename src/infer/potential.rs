@@ -78,7 +78,9 @@ impl<P: Potential + ?Sized> Potential for std::sync::Arc<P> {
 /// unconstrained space (including the log-Jacobian of the constraining
 /// transforms).
 pub struct ModelPotential<'m, M: Model> {
+    /// The model whose log joint density this potential negates.
     pub model: &'m M,
+    /// Unconstrained layout of the model's latent sites.
     pub layout: SiteLayout,
 }
 
@@ -142,6 +144,8 @@ pub struct FnPotential<F> {
 }
 
 impl<F: Fn(&[Var]) -> Var + Send + Sync> FnPotential<F> {
+    /// A potential on `R^dim` with `U(z) = f(z)`. `f` must return the potential
+    /// (negative log density), not the log density.
     pub fn new(dim: usize, f: F) -> Self {
         FnPotential { dim, f }
     }

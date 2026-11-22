@@ -11,7 +11,9 @@ use crate::special::{ln_binomial, ln_gamma};
 /// Either a probability or a logit parameterization.
 #[derive(Clone, Copy, Debug)]
 pub enum ProbParam<'a, R> {
+    /// Probabilities in `[0, 1]`.
     Probs(Param<'a, R>),
+    /// Log-odds (Bernoulli, Binomial) or unnormalized log-probabilities (Categorical).
     Logits(Param<'a, R>),
 }
 
@@ -35,11 +37,16 @@ impl<'a, R: Real> ProbParam<'a, R> {
 /// Bernoulli distribution, parameterized by probabilities or logits.
 #[derive(Clone, Copy, Debug)]
 pub struct Bernoulli<'a, R> {
+    /// Success probability, as probabilities or logits.
     pub p: ProbParam<'a, R>,
     n: usize,
 }
 
 impl<'a, R: Real> Bernoulli<'a, R> {
+    /// Bernoulli with success probabilities `probs`.
+    ///
+    /// Each parameter may be a scalar or a slice; the batch length is the common
+    /// length of the slice parameters (use `expand` when all are scalars).
     pub fn new(probs: impl IntoParam<'a, R>) -> Self {
         let p = probs.into_param();
         let n = broadcast_len(&[p.len()], None);
@@ -48,6 +55,10 @@ impl<'a, R: Real> Bernoulli<'a, R> {
             n,
         }
     }
+    /// Bernoulli with success log-odds `logits`.
+    ///
+    /// Each parameter may be a scalar or a slice; the batch length is the common
+    /// length of the slice parameters (use `expand` when all are scalars).
     pub fn logits(logits: impl IntoParam<'a, R>) -> Self {
         let p = logits.into_param();
         let n = broadcast_len(&[p.len()], None);
@@ -56,6 +67,7 @@ impl<'a, R: Real> Bernoulli<'a, R> {
             n,
         }
     }
+    /// Set the batch size (number of iid draws) when the parameter is a scalar.
     pub fn expand(mut self, n: usize) -> Self {
         self.n = broadcast_len(&[self.p.param().len()], Some(n));
         self
@@ -120,12 +132,18 @@ fn bernoulli_logits<R: Real>(l: Param<'_, R>, x: Value<'_, R>, n: usize) -> R {
 /// probabilities or logits. `total_count` is treated as data (not differentiated).
 #[derive(Clone, Copy, Debug)]
 pub struct Binomial<'a, R> {
+    /// Number of trials (treated as data, never differentiated).
     pub total_count: Param<'a, R>,
+    /// Per-trial success probability, as probabilities or logits.
     pub p: ProbParam<'a, R>,
     n: usize,
 }
 
 impl<'a, R: Real> Binomial<'a, R> {
+    /// Binomial with `total_count` trials and success probabilities `probs`.
+    ///
+    /// Each parameter may be a scalar or a slice; the batch length is the common
+    /// length of the slice parameters (use `expand` when all are scalars).
     pub fn new(total_count: impl IntoParam<'a, R>, probs: impl IntoParam<'a, R>) -> Self {
         let (total_count, p) = (total_count.into_param(), probs.into_param());
         let n = broadcast_len(&[total_count.len(), p.len()], None);
@@ -135,6 +153,10 @@ impl<'a, R: Real> Binomial<'a, R> {
             n,
         }
     }
+    /// Binomial with `total_count` trials and success log-odds `logits`.
+    ///
+    /// Each parameter may be a scalar or a slice; the batch length is the common
+    /// length of the slice parameters (use `expand` when all are scalars).
     pub fn logits(total_count: impl IntoParam<'a, R>, logits: impl IntoParam<'a, R>) -> Self {
         let (total_count, p) = (total_count.into_param(), logits.into_param());
         let n = broadcast_len(&[total_count.len(), p.len()], None);
@@ -144,6 +166,7 @@ impl<'a, R: Real> Binomial<'a, R> {
             n,
         }
     }
+    /// Set the batch size (number of iid draws) when all parameters are scalars.
     pub fn expand(mut self, n: usize) -> Self {
         self.n = broadcast_len(&[self.total_count.len(), self.p.param().len()], Some(n));
         self
@@ -223,16 +246,22 @@ fn binomial_logits<R: Real>(tc: Param<'_, R>, l: Param<'_, R>, x: Value<'_, R>, 
 /// Poisson distribution with the given rate.
 #[derive(Clone, Copy, Debug)]
 pub struct Poisson<'a, R> {
+    /// Rate (positive): the mean and the variance.
     pub rate: Param<'a, R>,
     n: usize,
 }
 
 impl<'a, R: Real> Poisson<'a, R> {
+    /// Poisson with the given rate.
+    ///
+    /// Each parameter may be a scalar or a slice; the batch length is the common
+    /// length of the slice parameters (use `expand` when all are scalars).
     pub fn new(rate: impl IntoParam<'a, R>) -> Self {
         let rate = rate.into_param();
         let n = broadcast_len(&[rate.len()], None);
         Poisson { rate, n }
     }
+    /// Set the batch size (number of iid draws) when the rate is a scalar.
     pub fn expand(mut self, n: usize) -> Self {
         self.n = broadcast_len(&[self.rate.len()], Some(n));
         self
@@ -272,12 +301,14 @@ impl<'a, R: Real> Distribution<R> for Poisson<'a, R> {
 /// matrix (one row per observation, set `k` with [`with_k`](Self::with_k)).
 #[derive(Clone, Copy, Debug)]
 pub struct Categorical<'a, R> {
+    /// Category probabilities or logits (length `k`, or `n * k` row-major).
     pub p: ProbParam<'a, R>,
     k: usize,
     n: usize,
 }
 
 impl<'a, R: Real> Categorical<'a, R> {
+    /// Categorical with probabilities `probs` (each row should sum to one).
     pub fn new(probs: impl IntoParam<'a, R>) -> Self {
         let p = probs.into_param();
         Categorical {
@@ -286,6 +317,8 @@ impl<'a, R: Real> Categorical<'a, R> {
             n: 1,
         }
     }
+    /// Categorical with unnormalized log-probabilities `logits` (normalized
+    /// internally with a log-sum-exp).
     pub fn logits(logits: impl IntoParam<'a, R>) -> Self {
         let p = logits.into_param();
         Categorical {

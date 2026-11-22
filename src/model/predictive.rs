@@ -31,6 +31,8 @@ pub struct Predictive<'m, M: Model> {
 }
 
 impl<'m, M: Model> Predictive<'m, M> {
+    /// Predictive simulation of `model`. Defaults to 1000 prior draws; call
+    /// [`posterior`](Self::posterior) to replay posterior samples instead.
     pub fn new(model: &'m M) -> Self {
         Predictive {
             model,

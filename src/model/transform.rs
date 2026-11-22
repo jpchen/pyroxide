@@ -318,19 +318,38 @@ fn interval<R: Real>(u: &[R], lo: f64, hi: f64, out: &mut Vec<R>) -> R {
 
 /// Stick-breaking transform from `R^{k-1}` to the `k`-simplex (Stan / numpyro
 /// parameterization). log|J| = sum_i [log y_i - softplus(u_i - log(k-1-i))].
+///
+/// Numerically, this follows numpyro's `StickBreakingTransform`: the stick
+/// fractions `z` are clipped to `[tiny, 1 - eps]` so that no output is exactly
+/// 0 and no log is `-inf`, the leftover stick is a product of `(1 - z)` rather
+/// than a running difference (which cancels catastrophically when `z ≈ 1`),
+/// and `log(1 - z)` uses the exact identity `log(1 - z) = log z - s`. Without
+/// this, a leapfrog step that pushes one coordinate far out (u ≳ 37 or
+/// u ≲ -708) produces an infinite potential and a spurious divergence.
 fn simplex<R: Real>(u: &[R], k: usize, out: &mut Vec<R>) -> R {
     assert!(u.len().is_multiple_of(k - 1), "simplex: bad unconstrained length");
+    let (lo, hi) = (f64::MIN_POSITIVE, 1.0 - f64::EPSILON);
+    let clip = |z: R| {
+        if z.value() < lo {
+            R::constant(lo)
+        } else if z.value() > hi {
+            R::constant(hi)
+        } else {
+            z
+        }
+    };
     let mut logdet = R::zero();
     for row in u.chunks(k - 1) {
         let mut remaining = R::one();
         for (i, &ui) in row.iter().enumerate() {
             let offset = ((k - 1 - i) as f64).ln();
             let shifted = ui - offset;
-            let z = shifted.sigmoid();
+            let z = clip(shifted.sigmoid());
             let y = z * remaining;
-            logdet = logdet + y.ln() - shifted.softplus();
+            // log|dy_i/du_i| = log y_i + log(1 - z_i), with log(1 - z) = log z - s
+            logdet = logdet + y.ln() + z.ln() - shifted;
             out.push(y);
-            remaining -= y;
+            remaining *= R::one() - z;
         }
         out.push(remaining);
     }
@@ -582,5 +601,36 @@ mod tests {
         let d = det(&jac, n).abs().ln();
         assert!((d - logdet).abs() < 1e-5, "{logdet} vs {d}");
         assert!((out.iter().sum::<f64>() - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn simplex_stays_finite_far_from_the_origin() {
+        // Coordinates where sigmoid rounds to 1 (40) or underflows (-800): the
+        // transform must not produce exact zeros, an infinite log-Jacobian, or
+        // non-finite gradients (each would be a spurious NUTS divergence).
+        // (Combining several extremes in one row, e.g. [40, 40, -800], asks
+        // for an output of ~1e-339, below f64's range; numpyro underflows to
+        // 0 there too.)
+        let k = 4;
+        for u in [
+            [40.0, 0.0, 0.0],
+            [0.0, -800.0, 0.0],
+            [40.0, 40.0, 0.0],
+            [-800.0, 40.0, 0.0],
+        ] {
+            let mut out = Vec::new();
+            let logdet = to_constrained::<f64>(Support::Simplex, k, &u, &mut out);
+            assert!(logdet.is_finite(), "logdet {logdet} at {u:?}");
+            assert!(out.iter().all(|y| *y > 0.0 && y.is_finite()), "{out:?} at {u:?}");
+            assert!((out.iter().sum::<f64>() - 1.0).abs() < 1e-12, "{out:?}");
+
+            ad::reset();
+            let uv = Var::leaves(&u);
+            let mut outv = Vec::new();
+            let lj = to_constrained::<Var>(Support::Simplex, k, &uv, &mut outv);
+            let total = outv.iter().fold(lj, |acc, y| acc + y.ln());
+            let g = ad::gradient(total, &uv);
+            assert!(g.iter().all(|x| x.is_finite()), "gradient {g:?} at {u:?}");
+        }
     }
 }

@@ -25,12 +25,18 @@ macro_rules! impl_common {
 /// Normal distribution `N(loc, scale)`.
 #[derive(Clone, Copy, Debug)]
 pub struct Normal<'a, R> {
+    /// Mean.
     pub loc: Param<'a, R>,
+    /// Standard deviation (positive).
     pub scale: Param<'a, R>,
     n: usize,
 }
 
 impl<'a, R: Real> Normal<'a, R> {
+    /// `N(loc, scale)`.
+    ///
+    /// Each parameter may be a scalar or a slice; the batch length is the common
+    /// length of the slice parameters (use `expand` when all are scalars).
     pub fn new(loc: impl IntoParam<'a, R>, scale: impl IntoParam<'a, R>) -> Self {
         let (loc, scale) = (loc.into_param(), scale.into_param());
         let n = broadcast_len(&[loc.len(), scale.len()], None);
@@ -83,12 +89,18 @@ impl<'a, R: Real> Distribution<R> for Normal<'a, R> {
 /// Log-normal distribution: `log(x) ~ N(loc, scale)`.
 #[derive(Clone, Copy, Debug)]
 pub struct LogNormal<'a, R> {
+    /// Mean of `log(x)`.
     pub loc: Param<'a, R>,
+    /// Standard deviation of `log(x)` (positive).
     pub scale: Param<'a, R>,
     n: usize,
 }
 
 impl<'a, R: Real> LogNormal<'a, R> {
+    /// Log-normal with `log(x) ~ N(loc, scale)`.
+    ///
+    /// Each parameter may be a scalar or a slice; the batch length is the common
+    /// length of the slice parameters (use `expand` when all are scalars).
     pub fn new(loc: impl IntoParam<'a, R>, scale: impl IntoParam<'a, R>) -> Self {
         let (loc, scale) = (loc.into_param(), scale.into_param());
         let n = broadcast_len(&[loc.len(), scale.len()], None);
@@ -140,11 +152,16 @@ impl<'a, R: Real> Distribution<R> for LogNormal<'a, R> {
 /// Half-normal distribution on `[0, inf)` with the given scale.
 #[derive(Clone, Copy, Debug)]
 pub struct HalfNormal<'a, R> {
+    /// Scale (positive): the standard deviation of the underlying normal.
     pub scale: Param<'a, R>,
     n: usize,
 }
 
 impl<'a, R: Real> HalfNormal<'a, R> {
+    /// Half-normal with the given scale.
+    ///
+    /// Each parameter may be a scalar or a slice; the batch length is the common
+    /// length of the slice parameters (use `expand` when all are scalars).
     pub fn new(scale: impl IntoParam<'a, R>) -> Self {
         let scale = scale.into_param();
         let n = broadcast_len(&[scale.len()], None);
@@ -195,12 +212,18 @@ impl<'a, R: Real> Distribution<R> for HalfNormal<'a, R> {
 /// Cauchy distribution with location `loc` and scale `scale`.
 #[derive(Clone, Copy, Debug)]
 pub struct Cauchy<'a, R> {
+    /// Location (the median).
     pub loc: Param<'a, R>,
+    /// Scale (positive): the half-width at half-maximum.
     pub scale: Param<'a, R>,
     n: usize,
 }
 
 impl<'a, R: Real> Cauchy<'a, R> {
+    /// Cauchy with location `loc` and scale `scale`.
+    ///
+    /// Each parameter may be a scalar or a slice; the batch length is the common
+    /// length of the slice parameters (use `expand` when all are scalars).
     pub fn new(loc: impl IntoParam<'a, R>, scale: impl IntoParam<'a, R>) -> Self {
         let (loc, scale) = (loc.into_param(), scale.into_param());
         let n = broadcast_len(&[loc.len(), scale.len()], None);
@@ -256,11 +279,16 @@ impl<'a, R: Real> Distribution<R> for Cauchy<'a, R> {
 /// Half-Cauchy distribution on `[0, inf)`.
 #[derive(Clone, Copy, Debug)]
 pub struct HalfCauchy<'a, R> {
+    /// Scale (positive).
     pub scale: Param<'a, R>,
     n: usize,
 }
 
 impl<'a, R: Real> HalfCauchy<'a, R> {
+    /// Half-Cauchy with the given scale.
+    ///
+    /// Each parameter may be a scalar or a slice; the batch length is the common
+    /// length of the slice parameters (use `expand` when all are scalars).
     pub fn new(scale: impl IntoParam<'a, R>) -> Self {
         let scale = scale.into_param();
         let n = broadcast_len(&[scale.len()], None);
@@ -298,13 +326,20 @@ impl<'a, R: Real> Distribution<R> for HalfCauchy<'a, R> {
 /// Student's t distribution with `df` degrees of freedom, location and scale.
 #[derive(Clone, Copy, Debug)]
 pub struct StudentT<'a, R> {
+    /// Degrees of freedom (positive).
     pub df: Param<'a, R>,
+    /// Location.
     pub loc: Param<'a, R>,
+    /// Scale (positive).
     pub scale: Param<'a, R>,
     n: usize,
 }
 
 impl<'a, R: Real> StudentT<'a, R> {
+    /// Student's t with `df` degrees of freedom, location `loc` and scale `scale`.
+    ///
+    /// Each parameter may be a scalar or a slice; the batch length is the common
+    /// length of the slice parameters (use `expand` when all are scalars).
     pub fn new(df: impl IntoParam<'a, R>, loc: impl IntoParam<'a, R>, scale: impl IntoParam<'a, R>) -> Self {
         let (df, loc, scale) = (df.into_param(), loc.into_param(), scale.into_param());
         let n = broadcast_len(&[df.len(), loc.len(), scale.len()], None);
@@ -358,12 +393,18 @@ impl<'a, R: Real> Distribution<R> for StudentT<'a, R> {
 /// latent sites they must be constants.
 #[derive(Clone, Copy, Debug)]
 pub struct Uniform<'a, R> {
+    /// Lower bound.
     pub low: Param<'a, R>,
+    /// Upper bound (`> low`).
     pub high: Param<'a, R>,
     n: usize,
 }
 
 impl<'a, R: Real> Uniform<'a, R> {
+    /// Uniform on `(low, high)`.
+    ///
+    /// Each parameter may be a scalar or a slice; the batch length is the common
+    /// length of the slice parameters (use `expand` when all are scalars).
     pub fn new(low: impl IntoParam<'a, R>, high: impl IntoParam<'a, R>) -> Self {
         let (low, high) = (low.into_param(), high.into_param());
         let n = broadcast_len(&[low.len(), high.len()], None);
@@ -424,11 +465,16 @@ impl<'a, R: Real> Distribution<R> for Uniform<'a, R> {
 /// Exponential distribution with the given rate.
 #[derive(Clone, Copy, Debug)]
 pub struct Exponential<'a, R> {
+    /// Rate `lambda` (positive); the mean is `1 / rate`.
     pub rate: Param<'a, R>,
     n: usize,
 }
 
 impl<'a, R: Real> Exponential<'a, R> {
+    /// Exponential with the given rate.
+    ///
+    /// Each parameter may be a scalar or a slice; the batch length is the common
+    /// length of the slice parameters (use `expand` when all are scalars).
     pub fn new(rate: impl IntoParam<'a, R>) -> Self {
         let rate = rate.into_param();
         let n = broadcast_len(&[rate.len()], None);
@@ -473,12 +519,18 @@ impl<'a, R: Real> Distribution<R> for Exponential<'a, R> {
 /// Gamma distribution with shape `concentration` and `rate`.
 #[derive(Clone, Copy, Debug)]
 pub struct Gamma<'a, R> {
+    /// Shape `alpha` (positive).
     pub concentration: Param<'a, R>,
+    /// Rate `beta` (positive); the mean is `concentration / rate`.
     pub rate: Param<'a, R>,
     n: usize,
 }
 
 impl<'a, R: Real> Gamma<'a, R> {
+    /// Gamma with shape `concentration` and `rate`.
+    ///
+    /// Each parameter may be a scalar or a slice; the batch length is the common
+    /// length of the slice parameters (use `expand` when all are scalars).
     pub fn new(concentration: impl IntoParam<'a, R>, rate: impl IntoParam<'a, R>) -> Self {
         let (concentration, rate) = (concentration.into_param(), rate.into_param());
         let n = broadcast_len(&[concentration.len(), rate.len()], None);
@@ -526,12 +578,18 @@ impl<'a, R: Real> Distribution<R> for Gamma<'a, R> {
 /// Inverse-gamma distribution: `1/x ~ Gamma(concentration, rate)`.
 #[derive(Clone, Copy, Debug)]
 pub struct InverseGamma<'a, R> {
+    /// Shape `alpha` (positive).
     pub concentration: Param<'a, R>,
+    /// Rate `beta` (positive) of the gamma distribution of `1/x`.
     pub rate: Param<'a, R>,
     n: usize,
 }
 
 impl<'a, R: Real> InverseGamma<'a, R> {
+    /// Inverse-gamma with shape `concentration` and `rate`.
+    ///
+    /// Each parameter may be a scalar or a slice; the batch length is the common
+    /// length of the slice parameters (use `expand` when all are scalars).
     pub fn new(concentration: impl IntoParam<'a, R>, rate: impl IntoParam<'a, R>) -> Self {
         let (concentration, rate) = (concentration.into_param(), rate.into_param());
         let n = broadcast_len(&[concentration.len(), rate.len()], None);
@@ -584,12 +642,18 @@ impl<'a, R: Real> Distribution<R> for InverseGamma<'a, R> {
 /// Beta distribution with concentrations `alpha`, `beta`.
 #[derive(Clone, Copy, Debug)]
 pub struct Beta<'a, R> {
+    /// First concentration (positive).
     pub alpha: Param<'a, R>,
+    /// Second concentration (positive).
     pub beta: Param<'a, R>,
     n: usize,
 }
 
 impl<'a, R: Real> Beta<'a, R> {
+    /// Beta with concentrations `alpha` and `beta`.
+    ///
+    /// Each parameter may be a scalar or a slice; the batch length is the common
+    /// length of the slice parameters (use `expand` when all are scalars).
     pub fn new(alpha: impl IntoParam<'a, R>, beta: impl IntoParam<'a, R>) -> Self {
         let (alpha, beta) = (alpha.into_param(), beta.into_param());
         let n = broadcast_len(&[alpha.len(), beta.len()], None);
@@ -638,12 +702,18 @@ impl<'a, R: Real> Distribution<R> for Beta<'a, R> {
 /// Pareto distribution with `scale` (minimum) and shape `alpha`.
 #[derive(Clone, Copy, Debug)]
 pub struct Pareto<'a, R> {
+    /// Scale `x_m` (positive): the lower end of the support.
     pub scale: Param<'a, R>,
+    /// Shape (positive).
     pub alpha: Param<'a, R>,
     n: usize,
 }
 
 impl<'a, R: Real> Pareto<'a, R> {
+    /// Pareto with minimum `scale` and shape `alpha`.
+    ///
+    /// Each parameter may be a scalar or a slice; the batch length is the common
+    /// length of the slice parameters (use `expand` when all are scalars).
     pub fn new(scale: impl IntoParam<'a, R>, alpha: impl IntoParam<'a, R>) -> Self {
         let (scale, alpha) = (scale.into_param(), alpha.into_param());
         let n = broadcast_len(&[scale.len(), alpha.len()], None);
@@ -684,12 +754,18 @@ impl<'a, R: Real> Distribution<R> for Pareto<'a, R> {
 /// Laplace (double exponential) distribution.
 #[derive(Clone, Copy, Debug)]
 pub struct Laplace<'a, R> {
+    /// Location (the mean and median).
     pub loc: Param<'a, R>,
+    /// Scale (positive).
     pub scale: Param<'a, R>,
     n: usize,
 }
 
 impl<'a, R: Real> Laplace<'a, R> {
+    /// Laplace with location `loc` and scale `scale`.
+    ///
+    /// Each parameter may be a scalar or a slice; the batch length is the common
+    /// length of the slice parameters (use `expand` when all are scalars).
     pub fn new(loc: impl IntoParam<'a, R>, scale: impl IntoParam<'a, R>) -> Self {
         let (loc, scale) = (loc.into_param(), scale.into_param());
         let n = broadcast_len(&[loc.len(), scale.len()], None);
@@ -739,11 +815,13 @@ impl<'a, R: Real> Distribution<R> for Laplace<'a, R> {
 /// posterior is still proper.
 #[derive(Clone, Copy, Debug)]
 pub struct ImproperUniform {
+    /// Support the flat density is defined on (chooses the unconstraining transform).
     pub support: Support,
     n: usize,
 }
 
 impl ImproperUniform {
+    /// Improper flat prior over `len` scalars on `support`.
     pub fn new(support: Support, len: usize) -> Self {
         ImproperUniform { support, n: len }
     }

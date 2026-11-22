@@ -195,19 +195,28 @@ fn median(x: &[f64]) -> f64 {
 /// Summary statistics for one element of a site.
 #[derive(Clone, Debug)]
 pub struct ElementSummary {
+    /// Posterior mean over all chains and draws.
     pub mean: f64,
+    /// Posterior standard deviation (with Bessel's correction).
     pub std: f64,
+    /// Posterior median.
     pub median: f64,
+    /// Lower bound of the highest posterior density interval.
     pub hpdi_low: f64,
+    /// Upper bound of the highest posterior density interval.
     pub hpdi_high: f64,
+    /// Effective sample size across chains (`NaN` with fewer than 2 draws).
     pub n_eff: f64,
+    /// Split R-hat (`NaN` with fewer than 4 draws).
     pub r_hat: f64,
 }
 
 /// Summary of all elements of a site.
 #[derive(Clone, Debug)]
 pub struct SiteSummary {
+    /// Site name.
     pub name: String,
+    /// One summary per element of the site, in storage order.
     pub elements: Vec<ElementSummary>,
 }
 

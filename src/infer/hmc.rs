@@ -28,9 +28,14 @@ pub enum Algo {
 /// [`HmcKernel::hmc`] and the builder methods.
 #[derive(Clone, Debug)]
 pub struct HmcConfig {
+    /// NUTS or fixed-length HMC.
     pub algo: Algo,
+    /// Initial leapfrog step size (adapted during warmup unless disabled).
     pub step_size: f64,
+    /// Initial inverse mass matrix: diagonal (length `d`) or dense (`d * d`,
+    /// row-major). `None` starts from the identity.
     pub inverse_mass_matrix: Option<Vec<f64>>,
+    /// Warmup adaptation settings.
     pub adapt: AdaptConfig,
     /// NUTS: maximum tree depth (during warmup, after warmup).
     pub max_tree_depth: (usize, usize),
@@ -70,6 +75,7 @@ impl Default for HmcConfig {
 /// ```
 pub struct HmcKernel<P: Potential> {
     potential: P,
+    /// Configuration (also settable through the builder methods).
     pub cfg: HmcConfig,
 }
 
@@ -94,30 +100,40 @@ impl<P: Potential> HmcKernel<P> {
         }
     }
 
+    /// Build a kernel from a complete [`HmcConfig`].
     pub fn with_config(potential: P, cfg: HmcConfig) -> Self {
         HmcKernel { potential, cfg }
     }
 
+    /// Initial step size (default `1.0`).
     pub fn step_size(mut self, s: f64) -> Self {
         self.cfg.step_size = s;
         self
     }
+    /// Adapt the step size by dual averaging during warmup (default `true`).
     pub fn adapt_step_size(mut self, b: bool) -> Self {
         self.cfg.adapt.adapt_step_size = b;
         self
     }
+    /// Adapt the mass matrix during warmup (default `true`).
     pub fn adapt_mass_matrix(mut self, b: bool) -> Self {
         self.cfg.adapt.adapt_mass_matrix = b;
         self
     }
+    /// Use a dense mass matrix instead of a diagonal one (default `false`).
+    /// Worth it for strongly correlated posteriors of modest dimension.
     pub fn dense_mass(mut self, b: bool) -> Self {
         self.cfg.adapt.dense_mass = b;
         self
     }
+    /// Apply Stan's shrinkage of the estimated (co)variance toward a small multiple
+    /// of the identity at each window end (default `true`).
     pub fn regularize_mass_matrix(mut self, b: bool) -> Self {
         self.cfg.adapt.regularize_mass_matrix = b;
         self
     }
+    /// Target mean acceptance probability for step-size adaptation (default `0.8`).
+    /// Raise it (e.g. `0.95`) to reduce divergences in difficult geometries.
     pub fn target_accept_prob(mut self, p: f64) -> Self {
         self.cfg.adapt.target_accept_prob = p;
         self
@@ -128,6 +144,8 @@ impl<P: Potential> HmcKernel<P> {
         self.cfg.inverse_mass_matrix = Some(m);
         self
     }
+    /// Maximum NUTS tree depth, i.e. at most `2^d - 1` leapfrog steps per
+    /// transition (default `10`), for both warmup and sampling.
     pub fn max_tree_depth(mut self, d: usize) -> Self {
         self.cfg.max_tree_depth = (d, d);
         self
@@ -137,23 +155,31 @@ impl<P: Potential> HmcKernel<P> {
         self.cfg.max_tree_depth = (warmup, sampling);
         self
     }
+    /// HMC: total integration time per transition (default `2π`); the number of
+    /// leapfrog steps is `ceil(trajectory_length / step_size)`.
     pub fn trajectory_length(mut self, t: f64) -> Self {
         self.cfg.trajectory_length = t;
         self
     }
+    /// HMC: use exactly `n` leapfrog steps per transition, overriding
+    /// [`trajectory_length`](Self::trajectory_length).
     pub fn num_steps(mut self, n: usize) -> Self {
         self.cfg.num_steps = Some(n);
         self
     }
+    /// Tune the initial step size with Hoffman & Gelman's doubling heuristic at
+    /// the start of each adaptation window (default `false`).
     pub fn find_heuristic_step_size(mut self, b: bool) -> Self {
         self.cfg.find_heuristic_step_size = b;
         self
     }
+    /// Energy error above which a transition is flagged as divergent (default `1000`).
     pub fn max_delta_energy(mut self, e: f64) -> Self {
         self.cfg.max_delta_energy = e;
         self
     }
 
+    /// The potential this kernel samples from.
     pub fn potential_ref(&self) -> &P {
         &self.potential
     }
@@ -447,22 +473,39 @@ impl<P: Potential> HmcKernel<P> {
 /// Everything a NUTS tree needs to know about itself (port of numpyro's `TreeInfo`).
 #[derive(Clone, Debug)]
 pub struct TreeInfo {
+    /// Position at the leftmost leaf.
     pub z_left: Vec<f64>,
+    /// Momentum at the leftmost leaf.
     pub r_left: Vec<f64>,
+    /// Potential gradient at the leftmost leaf.
     pub g_left: Vec<f64>,
+    /// Position at the rightmost leaf.
     pub z_right: Vec<f64>,
+    /// Momentum at the rightmost leaf.
     pub r_right: Vec<f64>,
+    /// Potential gradient at the rightmost leaf.
     pub g_right: Vec<f64>,
+    /// Proposed position (the leaf selected by progressive sampling).
     pub z_prop: Vec<f64>,
+    /// Potential gradient at the proposal.
     pub g_prop: Vec<f64>,
+    /// Potential energy at the proposal.
     pub prop_pe: f64,
+    /// Hamiltonian at the proposal.
     pub prop_energy: f64,
+    /// Depth of the tree (it has `2^depth` leaves).
     pub depth: usize,
+    /// Log of the summed leaf weights `log Σ exp(H0 - H)`.
     pub weight: f64,
+    /// Sum of the leaf momenta (for the generalized U-turn criterion).
     pub r_sum: Vec<f64>,
+    /// True once a U-turn has been detected in this tree or a subtree.
     pub turning: bool,
+    /// True if any leaf's energy error exceeded `max_delta_energy`.
     pub diverging: bool,
+    /// Sum over leaves of the Metropolis acceptance probability `min(1, exp(H0 - H))`.
     pub sum_accept: f64,
+    /// Number of leaves visited (leapfrog steps taken).
     pub num_proposals: u64,
 }
 
@@ -563,17 +606,25 @@ impl Workspace {
 pub struct HmcState {
     /// Iteration counter (warmup and sampling combined).
     pub i: usize,
+    /// Number of warmup iterations this chain runs.
     pub num_warmup: usize,
     /// Current unconstrained position.
     pub z: Vec<f64>,
+    /// Gradient of the potential at `z`.
     pub z_grad: Vec<f64>,
+    /// Potential energy at `z`.
     pub potential_energy: f64,
     /// Hamiltonian at the end of the last transition.
     pub energy: f64,
+    /// Leapfrog steps taken by the last transition.
     pub num_steps: u64,
+    /// Acceptance statistic of the last transition (NUTS: mean over the tree).
     pub accept_prob: f64,
+    /// Running mean of `accept_prob` over the current phase (warmup or sampling).
     pub mean_accept_prob: f64,
+    /// Whether the last transition diverged.
     pub diverging: bool,
+    /// Warmup adaptation state (step size and mass matrix).
     pub adapt: WarmupAdapter,
     ws: Workspace,
 }

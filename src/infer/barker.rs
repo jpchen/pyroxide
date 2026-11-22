@@ -21,11 +21,15 @@ use crate::linalg;
 /// Barker proposal MH kernel.
 pub struct BarkerMH<P: Potential> {
     potential: P,
+    /// Initial step size (default `1.0`; adapted during warmup unless disabled).
     pub step_size: f64,
+    /// Warmup adaptation settings (target acceptance `0.4`).
     pub adapt: AdaptConfig,
 }
 
 impl<P: Potential> BarkerMH<P> {
+    /// Barker MH with step-size and diagonal mass adaptation toward `0.4`
+    /// acceptance, as in NumPyro.
     pub fn new(potential: P) -> Self {
         BarkerMH {
             potential,
@@ -41,26 +45,32 @@ impl<P: Potential> BarkerMH<P> {
             },
         }
     }
+    /// Initial step size (default `1.0`).
     pub fn step_size(mut self, s: f64) -> Self {
         self.step_size = s;
         self
     }
+    /// Adapt the step size by dual averaging during warmup (default `true`).
     pub fn adapt_step_size(mut self, b: bool) -> Self {
         self.adapt.adapt_step_size = b;
         self
     }
+    /// Adapt the mass matrix during warmup (default `true`).
     pub fn adapt_mass_matrix(mut self, b: bool) -> Self {
         self.adapt.adapt_mass_matrix = b;
         self
     }
+    /// Use a dense mass matrix instead of a diagonal one (default `false`).
     pub fn dense_mass(mut self, b: bool) -> Self {
         self.adapt.dense_mass = b;
         self
     }
+    /// Target acceptance probability (default `0.4`).
     pub fn target_accept_prob(mut self, p: f64) -> Self {
         self.adapt.target_accept_prob = p;
         self
     }
+    /// The potential this kernel samples from.
     pub fn potential_ref(&self) -> &P {
         &self.potential
     }
@@ -69,13 +79,21 @@ impl<P: Potential> BarkerMH<P> {
 /// Per-chain state of [`BarkerMH`].
 #[derive(Clone, Debug)]
 pub struct BarkerState {
+    /// Iteration counter (warmup and sampling combined).
     pub i: usize,
+    /// Number of warmup iterations this chain runs.
     pub num_warmup: usize,
+    /// Current unconstrained position.
     pub z: Vec<f64>,
+    /// Potential energy at `z`.
     pub potential_energy: f64,
+    /// Gradient of the potential at `z`.
     pub z_grad: Vec<f64>,
+    /// Acceptance probability of the last transition.
     pub accept_prob: f64,
+    /// Running mean of `accept_prob` over the current phase (warmup or sampling).
     pub mean_accept_prob: f64,
+    /// Warmup adaptation state (step size and mass matrix).
     pub adapt: WarmupAdapter,
     y: Vec<f64>,
     y_grad: Vec<f64>,

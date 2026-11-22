@@ -23,10 +23,13 @@ pub struct MetropolisHastings<P: Potential> {
     potential: P,
     /// Initial proposal scale multiplier. Defaults to `2.38 / sqrt(d)`.
     pub step_size: Option<f64>,
+    /// Warmup adaptation settings (target acceptance `0.234`).
     pub adapt: AdaptConfig,
 }
 
 impl<P: Potential> MetropolisHastings<P> {
+    /// Random-walk MH with scale and diagonal covariance adaptation toward
+    /// `0.234` acceptance.
     pub fn new(potential: P) -> Self {
         MetropolisHastings {
             potential,
@@ -39,10 +42,12 @@ impl<P: Potential> MetropolisHastings<P> {
             },
         }
     }
+    /// Initial proposal scale multiplier (default `2.38 / sqrt(d)`).
     pub fn step_size(mut self, s: f64) -> Self {
         self.step_size = Some(s);
         self
     }
+    /// Adapt the proposal scale by dual averaging during warmup (default `true`).
     pub fn adapt_step_size(mut self, b: bool) -> Self {
         self.adapt.adapt_step_size = b;
         self
@@ -57,10 +62,12 @@ impl<P: Potential> MetropolisHastings<P> {
         self.adapt.dense_mass = b;
         self
     }
+    /// Target acceptance probability (default `0.234`).
     pub fn target_accept_prob(mut self, p: f64) -> Self {
         self.adapt.target_accept_prob = p;
         self
     }
+    /// The potential this kernel samples from.
     pub fn potential_ref(&self) -> &P {
         &self.potential
     }
@@ -69,12 +76,19 @@ impl<P: Potential> MetropolisHastings<P> {
 /// Per-chain state of [`MetropolisHastings`].
 #[derive(Clone, Debug)]
 pub struct MhState {
+    /// Iteration counter (warmup and sampling combined).
     pub i: usize,
+    /// Number of warmup iterations this chain runs.
     pub num_warmup: usize,
+    /// Current unconstrained position.
     pub z: Vec<f64>,
+    /// Potential energy at `z`.
     pub potential_energy: f64,
+    /// Acceptance probability of the last transition.
     pub accept_prob: f64,
+    /// Running mean of `accept_prob` over the current phase (warmup or sampling).
     pub mean_accept_prob: f64,
+    /// Warmup adaptation state (proposal scale and covariance).
     pub adapt: WarmupAdapter,
     proposal: Vec<f64>,
     eps: Vec<f64>,

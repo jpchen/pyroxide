@@ -11,9 +11,13 @@ pub trait Optimizer {
 /// Adam (Kingma & Ba 2015) with bias correction.
 #[derive(Clone, Debug)]
 pub struct Adam {
+    /// Learning rate.
     pub lr: f64,
+    /// Decay rate of the first-moment estimate (default `0.9`).
     pub beta1: f64,
+    /// Decay rate of the second-moment estimate (default `0.999`).
     pub beta2: f64,
+    /// Denominator offset for stability (default `1e-8`).
     pub eps: f64,
     m: Vec<f64>,
     v: Vec<f64>,
@@ -21,6 +25,8 @@ pub struct Adam {
 }
 
 impl Adam {
+    /// Adam with learning rate `lr` and the standard defaults
+    /// (`beta1 = 0.9`, `beta2 = 0.999`, `eps = 1e-8`).
     pub fn new(lr: f64) -> Self {
         Adam {
             lr,
@@ -32,6 +38,7 @@ impl Adam {
             t: 0,
         }
     }
+    /// Set the moment decay rates.
     pub fn betas(mut self, b1: f64, b2: f64) -> Self {
         self.beta1 = b1;
         self.beta2 = b2;
@@ -63,11 +70,14 @@ impl Optimizer for Adam {
 /// Adam with the gradient norm clipped to `clip_norm` before the update.
 #[derive(Clone, Debug)]
 pub struct ClippedAdam {
+    /// The underlying Adam state and hyperparameters.
     pub adam: Adam,
+    /// Maximum Euclidean norm of the gradient.
     pub clip_norm: f64,
 }
 
 impl ClippedAdam {
+    /// Adam with learning rate `lr` and gradient norm clipped to `clip_norm`.
     pub fn new(lr: f64, clip_norm: f64) -> Self {
         ClippedAdam {
             adam: Adam::new(lr),
@@ -95,12 +105,15 @@ impl Optimizer for ClippedAdam {
 /// Plain stochastic gradient descent with optional momentum.
 #[derive(Clone, Debug)]
 pub struct Sgd {
+    /// Learning rate.
     pub lr: f64,
+    /// Momentum coefficient (default `0`, i.e. none).
     pub momentum: f64,
     buf: Vec<f64>,
 }
 
 impl Sgd {
+    /// Plain SGD with learning rate `lr` and no momentum.
     pub fn new(lr: f64) -> Self {
         Sgd {
             lr,
@@ -108,6 +121,7 @@ impl Sgd {
             buf: Vec::new(),
         }
     }
+    /// Set the momentum coefficient.
     pub fn momentum(mut self, m: f64) -> Self {
         self.momentum = m;
         self

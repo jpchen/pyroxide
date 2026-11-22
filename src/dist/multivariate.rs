@@ -16,12 +16,14 @@ use crate::special::{digamma, ln_gamma};
 /// (row-major, one row per draw; set `k` with [`with_k`](Self::with_k)).
 #[derive(Clone, Copy, Debug)]
 pub struct Dirichlet<'a, R> {
+    /// Concentration parameters, all positive.
     pub concentration: Param<'a, R>,
     k: usize,
     n: usize,
 }
 
 impl<'a, R: Real> Dirichlet<'a, R> {
+    /// Dirichlet with the given concentration vector (length `k >= 2`).
     pub fn new(concentration: impl IntoParam<'a, R>) -> Self {
         let concentration = concentration.into_param();
         assert!(concentration.len() >= 2, "Dirichlet needs at least 2 categories");
@@ -142,7 +144,10 @@ impl<'a, R: Real> Distribution<R> for Dirichlet<'a, R> {
 /// matrix, or [`new`](Self::new) with a (possibly differentiable) `scale_tril`.
 #[derive(Clone, Debug)]
 pub struct MultivariateNormal<'a, R> {
+    /// Mean vector of length `k`.
     pub loc: Param<'a, R>,
+    /// Lower-triangular Cholesky factor of the covariance, row-major `k x k`.
+    /// Empty when built with [`from_covariance`](Self::from_covariance).
     pub scale_tril: Param<'a, R>,
     owned_tril: Option<Vec<f64>>,
     k: usize,
@@ -332,12 +337,16 @@ impl<'a, R: Real> Distribution<R> for MultivariateNormal<'a, R> {
 /// C-vine construction of Lewandowski, Kurowicka & Joe (2009).
 #[derive(Clone, Copy, Debug)]
 pub struct LKJCholesky {
+    /// Matrix dimension `k`.
     pub dim: usize,
+    /// Shape parameter `eta > 0`.
     pub concentration: f64,
     n: usize,
 }
 
 impl LKJCholesky {
+    /// LKJ over `dim x dim` correlation Cholesky factors with concentration
+    /// `eta`. Panics if `dim < 2` or `concentration <= 0`.
     pub fn new(dim: usize, concentration: f64) -> Self {
         assert!(dim >= 2, "LKJCholesky needs dim >= 2");
         assert!(concentration > 0.0, "LKJCholesky concentration must be positive");

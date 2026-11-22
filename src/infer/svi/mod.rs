@@ -9,7 +9,7 @@
 //! 1. the guide runs under [`GuideTrace`] — parameters are `Var` leaves read
 //!    from a flat vector, `sample` draws `z = T(loc + scale·ε)` differentiably
 //!    and accumulates `log q`;
-//! 2. the model runs under [`Replay`](crate::model::Replay) with those values,
+//! 2. the model runs under [`Replay`] with those values,
 //!    accumulating `log p(x, z)` (respecting `push_scale` for minibatches);
 //! 3. one backward sweep gives `∂ELBO/∂θ` and the optimizer takes a step.
 //!
@@ -58,6 +58,8 @@ pub struct GuideTrace<'a, R: Real> {
 }
 
 impl<'a, R: Real> GuideTrace<'a, R> {
+    /// Run a guide with parameters `theta` (unconstrained, laid out by `layout`),
+    /// drawing reparameterized samples from `rng`.
     pub fn new(theta: &'a [R], layout: &'a ParamLayout, rng: &'a mut dyn RngCore) -> Self {
         GuideTrace {
             theta,
@@ -127,8 +129,12 @@ impl<'a, R: Real> Handler<R> for GuideTrace<'a, R> {
 
 /// Stochastic variational inference driver.
 pub struct SVI<'a, M: Model, G: Model, O: Optimizer> {
+    /// The model `p(x, z)`.
     pub model: &'a M,
+    /// The variational family `q(z)`: a [`Model`] that declares parameters and
+    /// samples every latent site of `model`.
     pub guide: &'a G,
+    /// Optimizer applied to the negative ELBO.
     pub optimizer: O,
     /// Number of reparameterized samples per gradient estimate.
     pub num_particles: usize,
@@ -137,10 +143,13 @@ pub struct SVI<'a, M: Model, G: Model, O: Optimizer> {
     /// Current unconstrained parameter vector.
     pub theta: Vec<f64>,
     grad: Vec<f64>,
+    /// Number of optimizer steps taken so far.
     pub step_count: usize,
 }
 
 impl<'a, M: Model, G: Model, O: Optimizer> SVI<'a, M, G, O> {
+    /// Set up SVI: discover the guide's parameters, initialize them from their
+    /// declared initial values, and initialize the optimizer.
     pub fn new(model: &'a M, guide: &'a G, optimizer: O) -> Self {
         let layout = SiteLayout::discover(guide).params;
         let theta = layout.initial_vector();
@@ -158,6 +167,7 @@ impl<'a, M: Model, G: Model, O: Optimizer> SVI<'a, M, G, O> {
         }
     }
 
+    /// Average the ELBO gradient over `n` reparameterized samples per step (at least 1).
     pub fn num_particles(mut self, n: usize) -> Self {
         self.num_particles = n.max(1);
         self
@@ -351,6 +361,28 @@ mod tests {
         svi.run(0, 2000);
         let mu = svi.params()["mu_auto_loc"][0];
         assert!((mu - 8.0 / 5.0).abs() < 1e-3, "MAP {mu}");
+    }
+
+    #[test]
+    fn auto_delta_on_simplex_site() {
+        // Dirichlet(2, 2, 2) prior, category counts (5, 3, 2): the MAP in
+        // constrained space is (n_k + a_k - 1) / (N + sum(a) - K) = (6, 4, 3) / 13.
+        struct Dir;
+        impl Model for Dir {
+            fn run<R: Real, H: Handler<R>>(&self, h: &mut H) {
+                let w = h.sample_vec("w", Dirichlet::new(&[2.0, 2.0, 2.0]));
+                let obs = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 2.0];
+                h.observe("y", Categorical::new(&w).expand(obs.len()), &obs);
+            }
+        }
+        let model = Dir;
+        let guide = AutoDelta::new(&model);
+        let mut svi = SVI::new(&model, &guide, Adam::new(0.05));
+        svi.run(0, 3000);
+        let w = &svi.params()["w_auto_loc"];
+        for (got, want) in w.iter().zip([6.0 / 13.0, 4.0 / 13.0, 3.0 / 13.0]) {
+            assert!((got - want).abs() < 1e-3, "MAP {w:?}");
+        }
     }
 
     #[test]

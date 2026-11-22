@@ -40,6 +40,7 @@ pub enum Integrator {
 /// MAMS kernel.
 pub struct MAMS<P: Potential> {
     potential: P,
+    /// Target acceptance probability for step-size adaptation (default `0.9`).
     pub target_accept_prob: f64,
     /// Initial step size (default `0.2 sqrt(d)`).
     pub step_size: Option<f64>,
@@ -49,17 +50,23 @@ pub struct MAMS<P: Potential> {
     pub jitter: bool,
     /// Learn a diagonal preconditioner from warmup variances.
     pub preconditioning: bool,
+    /// Energy error above which a transition is flagged divergent (default `1000`).
     pub divergence_threshold: f64,
+    /// Cap on integration steps per transition (default `1024`).
     pub max_num_steps: usize,
+    /// Splitting scheme for the isokinetic dynamics (default McLachlan).
     pub integrator: Integrator,
     /// Fractions of warmup spent in the two dual-averaging phases.
     pub frac_da1: f64,
+    /// See [`frac_da1`](Self::frac_da1).
     pub frac_da2: f64,
     /// Variance-based `L` scaling (`L = tuning_factor * sqrt(Σ var)`).
     pub tuning_factor: f64,
 }
 
 impl<P: Potential> MAMS<P> {
+    /// MAMS with the NumPyro defaults: target acceptance `0.9`, Halton jitter,
+    /// no preconditioning, McLachlan integrator, `L` tuned from warmup variances.
     pub fn new(potential: P) -> Self {
         MAMS {
             potential,
@@ -76,34 +83,42 @@ impl<P: Potential> MAMS<P> {
             tuning_factor: 1.3,
         }
     }
+    /// Target acceptance probability for step-size adaptation (default `0.9`).
     pub fn target_accept_prob(mut self, p: f64) -> Self {
         self.target_accept_prob = p;
         self
     }
+    /// Initial step size (default `0.2 sqrt(d)`).
     pub fn step_size(mut self, s: f64) -> Self {
         self.step_size = Some(s);
         self
     }
+    /// Initial trajectory length `L` (default `sqrt(d)`).
     pub fn trajectory_length(mut self, l: f64) -> Self {
         self.trajectory_length = Some(l);
         self
     }
+    /// Jitter the number of steps per transition with a Halton sequence (default `true`).
     pub fn jitter(mut self, b: bool) -> Self {
         self.jitter = b;
         self
     }
+    /// Learn a diagonal preconditioner from warmup variances (default `false`).
     pub fn preconditioning(mut self, b: bool) -> Self {
         self.preconditioning = b;
         self
     }
+    /// Integrator splitting scheme.
     pub fn integrator(mut self, i: Integrator) -> Self {
         self.integrator = i;
         self
     }
+    /// Cap on integration steps per transition.
     pub fn max_num_steps(mut self, n: usize) -> Self {
         self.max_num_steps = n;
         self
     }
+    /// The potential this kernel samples from.
     pub fn potential_ref(&self) -> &P {
         &self.potential
     }
@@ -282,20 +297,31 @@ struct Ws {
 /// Per-chain state of [`MAMS`].
 #[derive(Clone, Debug)]
 pub struct MamsState {
+    /// Iteration counter (warmup and sampling combined).
     pub i: usize,
+    /// Number of warmup iterations this chain runs.
     pub num_warmup: usize,
+    /// Current unconstrained position.
     pub z: Vec<f64>,
     /// Log density (negative potential) at `z`.
     pub log_density: f64,
     /// Gradient of the log density at `z`.
     pub grad: Vec<f64>,
+    /// Current trajectory length `L`.
     pub l: f64,
+    /// Current step size.
     pub step_size: f64,
+    /// Square root of the diagonal inverse mass (preconditioner); ones without preconditioning.
     pub sqrt_inv_mass: Vec<f64>,
+    /// Acceptance probability of the last transition.
     pub accept_prob: f64,
+    /// Running mean of `accept_prob` over the current phase (warmup or sampling).
     pub mean_accept_prob: f64,
+    /// Energy change of the last transition.
     pub energy_change: f64,
+    /// Integration steps taken by the last transition.
     pub num_steps: usize,
+    /// Whether the last transition diverged.
     pub diverging: bool,
     step_index: usize,
     da: DualAveraging,

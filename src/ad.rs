@@ -326,27 +326,42 @@ pub trait Real:
         b.finish(value)
     }
 
+    /// The constant `0`.
     fn zero() -> Self {
         Self::constant(0.0)
     }
+    /// The constant `1`.
     fn one() -> Self {
         Self::constant(1.0)
     }
 
+    /// `e^x`.
     fn exp(self) -> Self;
+    /// Natural logarithm.
     fn ln(self) -> Self;
+    /// Square root.
     fn sqrt(self) -> Self;
+    /// `x^p` for a constant real exponent `p`.
     fn powf(self, p: f64) -> Self;
+    /// `x^p` for a constant integer exponent `p`.
     fn powi(self, p: i32) -> Self;
+    /// `x * x`.
     fn square(self) -> Self {
         self * self
     }
+    /// `1 / x`.
     fn recip(self) -> Self;
+    /// `ln(1 + x)`, accurate for small `x`.
     fn log1p(self) -> Self;
+    /// `e^x - 1`, accurate for small `x`.
     fn expm1(self) -> Self;
+    /// Absolute value. The derivative at `0` is taken to be `1`.
     fn abs(self) -> Self;
+    /// Sine.
     fn sin(self) -> Self;
+    /// Cosine.
     fn cos(self) -> Self;
+    /// Hyperbolic tangent.
     fn tanh(self) -> Self;
     /// logistic sigmoid `1 / (1 + exp(-x))`
     fn sigmoid(self) -> Self;
@@ -396,6 +411,7 @@ pub trait Real:
             other
         }
     }
+    /// Elementwise minimum by value (gradient flows to the smaller argument).
     fn min(self, other: Self) -> Self {
         if self.value() <= other.value() {
             self
@@ -403,6 +419,7 @@ pub trait Real:
             other
         }
     }
+    /// Is the value finite (neither infinite nor NaN)?
     fn is_finite(self) -> bool {
         self.value().is_finite()
     }

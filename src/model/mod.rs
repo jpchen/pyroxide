@@ -83,6 +83,7 @@ pub trait Handler<R: Real> {
     /// [`pop_scale`](Self::pop_scale) by `scale` (minibatch upweighting; nested
     /// scales multiply).
     fn push_scale(&mut self, _scale: f64) {}
+    /// End the innermost [`push_scale`](Self::push_scale) region.
     fn pop_scale(&mut self) {}
 
     /// Declare a latent site whose value and log density are supplied
@@ -102,10 +103,15 @@ pub trait Handler<R: Real> {
 /// Static description of one learnable parameter (see [`Handler::param`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParamInfo {
+    /// Parameter name, unique within the guide.
     pub name: String,
+    /// Number of constrained scalars.
     pub len: usize,
+    /// Support whose constraining transform maps the unconstrained values.
     pub support: Support,
+    /// Number of unconstrained scalars.
     pub unconstrained_len: usize,
+    /// Offset into the flat unconstrained parameter vector.
     pub offset: usize,
     /// Initial value in constrained space.
     pub init: Vec<f64>,
@@ -114,11 +120,14 @@ pub struct ParamInfo {
 /// The layout of a guide's parameters in a flat unconstrained vector.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ParamLayout {
+    /// Every declared parameter, in program order.
     pub params: Vec<ParamInfo>,
+    /// Total length of the flat unconstrained parameter vector.
     pub dim: usize,
 }
 
 impl ParamLayout {
+    /// Look up a parameter by name.
     pub fn param(&self, name: &str) -> Option<&ParamInfo> {
         self.params.iter().find(|p| p.name == name)
     }
@@ -153,16 +162,26 @@ impl ParamLayout {
 
 /// A generative model. Implement this for a struct holding your data.
 pub trait Model: Send + Sync {
+    /// Run the generative program, declaring every random choice through `handler`.
+    ///
+    /// This is called under several handlers (layout discovery, log density,
+    /// tracing) and many times per sample, so it must declare the same sites,
+    /// with the same lengths, in the same order on every call: the structure may
+    /// depend on the data but not on latent values. All randomness goes
+    /// through the handler.
     fn run<R: Real, H: Handler<R>>(&self, handler: &mut H);
 }
 
 /// Static description of one latent site, discovered by running the model.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SiteInfo {
+    /// Site name, unique within the model.
     pub name: String,
     /// Number of constrained scalars.
     pub len: usize,
+    /// Size of one event (1 for univariate sites).
     pub event_len: usize,
+    /// Support whose constraining transform maps the unconstrained values.
     pub support: Support,
     /// Number of unconstrained scalars.
     pub unconstrained_len: usize,
@@ -173,9 +192,11 @@ pub struct SiteInfo {
 /// The layout of a model's latent sites in the flat unconstrained vector.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SiteLayout {
+    /// Every latent site, in program order.
     pub sites: Vec<SiteInfo>,
     /// Names of deterministic sites, in program order.
     pub deterministic: Vec<String>,
+    /// Total length of the flat unconstrained vector.
     pub dim: usize,
     /// Learnable parameters declared with [`Handler::param`] (guides).
     pub params: ParamLayout,
@@ -195,6 +216,7 @@ impl SiteLayout {
         }
     }
 
+    /// Look up a latent site by name.
     pub fn site(&self, name: &str) -> Option<&SiteInfo> {
         self.sites.iter().find(|s| s.name == name)
     }
@@ -344,6 +366,7 @@ pub struct LogDensity<'a, R: Real> {
 }
 
 impl<'a, R: Real> LogDensity<'a, R> {
+    /// Evaluate at unconstrained `z`, which must have length `layout.dim`.
     pub fn new(z: &'a [R], layout: &'a SiteLayout) -> Self {
         assert_eq!(z.len(), layout.dim, "unconstrained vector has wrong length");
         LogDensity {
@@ -443,6 +466,7 @@ pub struct Replay<'a, R: Real> {
 }
 
 impl<'a, R: Real> Replay<'a, R> {
+    /// Replay the given `(site name, constrained value)` pairs.
     pub fn new(values: &'a [(String, Vec<R>)]) -> Self {
         Replay {
             values,
@@ -507,30 +531,42 @@ impl<'a, R: Real> Handler<R> for Replay<'a, R> {
 /// What kind of site a [`Trace`] entry is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SiteKind {
+    /// A random variable drawn from (or replayed into) its distribution.
     Latent,
+    /// A site conditioned on data with [`Handler::observe`].
     Observed,
+    /// A derived value recorded with [`Handler::deterministic`].
     Deterministic,
+    /// An extra log-density term added with [`Handler::factor`].
     Factor,
 }
 
 /// One recorded site.
 #[derive(Clone, Debug)]
 pub struct TraceSite {
+    /// Site name.
     pub name: String,
+    /// What kind of site this is.
     pub kind: SiteKind,
+    /// Value in constrained space (empty for factors).
     pub value: Vec<f64>,
+    /// Log density contribution, including any active [`Handler::push_scale`].
     pub log_prob: f64,
+    /// Support of the site's distribution (`None` for deterministic and factor sites).
     pub support: Option<Support>,
+    /// Size of one event (1 for univariate sites).
     pub event_len: usize,
 }
 
 /// An execution trace: every site in program order.
 #[derive(Clone, Debug, Default)]
 pub struct Trace {
+    /// Sites in the order the model declared them.
     pub sites: Vec<TraceSite>,
 }
 
 impl Trace {
+    /// First site with this name.
     pub fn get(&self, name: &str) -> Option<&TraceSite> {
         self.sites.iter().find(|s| s.name == name)
     }
@@ -559,6 +595,7 @@ pub struct Tracer<'a> {
     params: Option<&'a HashMap<String, Vec<f64>>>,
     scale: f64,
     scale_stack: Vec<f64>,
+    /// The trace recorded so far.
     pub trace: Trace,
 }
 
@@ -722,6 +759,7 @@ pub struct Postprocess<'a> {
 }
 
 impl<'a> Postprocess<'a> {
+    /// Postprocess the unconstrained state `z` (length `layout.dim`).
     pub fn new(z: &'a [f64], layout: &'a SiteLayout) -> Self {
         Postprocess {
             z,
@@ -731,6 +769,7 @@ impl<'a> Postprocess<'a> {
         }
     }
 
+    /// Run `model` at `z` and return named latent (constrained) and deterministic values.
     pub fn run<M: Model>(model: &M, z: &'a [f64], layout: &'a SiteLayout) -> Vec<(String, Vec<f64>)> {
         let mut h = Postprocess::new(z, layout);
         model.run(&mut h);

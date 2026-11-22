@@ -20,13 +20,21 @@ use super::potential::Potential;
 /// densities.
 #[derive(Clone, Debug)]
 pub struct EnsembleState {
+    /// Iteration counter (warmup and sampling combined).
     pub i: usize,
+    /// Number of warmup iterations this chain runs.
     pub num_warmup: usize,
+    /// Number of walkers.
     pub n: usize,
+    /// Dimension of each walker.
     pub dim: usize,
+    /// Walker positions, row-major `n x dim`, unconstrained.
     pub z: Vec<f64>,
+    /// Log density at each walker.
     pub log_density: Vec<f64>,
+    /// Fraction of walkers that moved in the last iteration.
     pub accept_prob: f64,
+    /// Running mean of `accept_prob` over the current phase (warmup or sampling).
     pub mean_accept_prob: f64,
     /// ESS: adaptive scale factor `mu`.
     pub mu: f64,
@@ -89,20 +97,31 @@ fn two_distinct(rng: &mut ChainRng, n: usize) -> (usize, usize) {
 pub enum AiesMove {
     /// Differential evolution (Nelson et al. 2013): `x + γ (x_j - x_k)` with
     /// `γ ~ N(g0, g0 σ)`, `g0 = 2.38 / sqrt(2 d)` by default. numpyro's default.
-    DE { sigma: f64, g0: Option<f64> },
+    DE {
+        /// Relative spread of `γ` around `g0`.
+        sigma: f64,
+        /// Mean of `γ`; `None` for `2.38 / sqrt(2 d)`.
+        g0: Option<f64>,
+    },
     /// Goodman & Weare stretch move with scale `a`.
-    Stretch { a: f64 },
+    Stretch {
+        /// Stretch scale `a > 1` (`emcee` uses `2`).
+        a: f64,
+    },
 }
 
 /// Affine-invariant ensemble sampler.
 pub struct AIES<P: Potential> {
     potential: P,
+    /// Proposal move (default differential evolution, as in NumPyro).
     pub move_: AiesMove,
     /// Randomly permute walkers before splitting into halves each iteration.
     pub randomize_split: bool,
 }
 
 impl<P: Potential> AIES<P> {
+    /// AIES with the differential-evolution move (`sigma = 1e-5`, default `g0`)
+    /// and a fixed split of the walkers.
     pub fn new(potential: P) -> Self {
         AIES {
             potential,
@@ -113,14 +132,19 @@ impl<P: Potential> AIES<P> {
             randomize_split: false,
         }
     }
+    /// Use the Goodman & Weare stretch move with scale `a` (`emcee` uses `2`).
     pub fn stretch_move(mut self, a: f64) -> Self {
         self.move_ = AiesMove::Stretch { a };
         self
     }
+    /// Use the differential-evolution move with spread `sigma` and mean `g0`
+    /// (`None` for `2.38 / sqrt(2 d)`).
     pub fn de_move(mut self, sigma: f64, g0: Option<f64>) -> Self {
         self.move_ = AiesMove::DE { sigma, g0 };
         self
     }
+    /// Randomly permute walkers before splitting into halves each iteration
+    /// (default `false`).
     pub fn randomize_split(mut self, b: bool) -> Self {
         self.randomize_split = b;
         self
@@ -241,15 +265,19 @@ impl<P: Potential> Kernel for AIES<P> {
 /// Ensemble slice sampler with the differential move.
 pub struct ESS<P: Potential> {
     potential: P,
+    /// Randomly permute walkers before splitting into halves each iteration.
     pub randomize_split: bool,
     /// Maximum stepping-out / shrinking iterations per walker.
     pub max_iter: usize,
+    /// Initial scale factor `mu` of the slice width.
     pub init_mu: f64,
     /// Adapt `mu` during warmup from the expansion/contraction counts.
     pub tune_mu: bool,
 }
 
 impl<P: Potential> ESS<P> {
+    /// ESS with the differential move, randomized splits, `mu = 1` tuned
+    /// during warmup.
     pub fn new(potential: P) -> Self {
         ESS {
             potential,
@@ -259,14 +287,18 @@ impl<P: Potential> ESS<P> {
             tune_mu: true,
         }
     }
+    /// Randomly permute walkers before splitting into halves each iteration
+    /// (default `true`).
     pub fn randomize_split(mut self, b: bool) -> Self {
         self.randomize_split = b;
         self
     }
+    /// Initial scale factor `mu` of the slice width (default `1`).
     pub fn init_mu(mut self, mu: f64) -> Self {
         self.init_mu = mu;
         self
     }
+    /// Adapt `mu` during warmup (default `true`).
     pub fn tune_mu(mut self, b: bool) -> Self {
         self.tune_mu = b;
         self

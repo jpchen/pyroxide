@@ -1,7 +1,7 @@
 //! Probability distributions with analytic gradients.
 //!
 //! Every distribution implements [`Distribution<R>`] for both `f64` and
-//! [`Var`](crate::ad::Var). Log densities are computed in closed form together
+//! [`Var`]. Log densities are computed in closed form together
 //! with their partial derivatives, and pushed onto the autodiff tape as a
 //! *single* node (see [`crate::ad`]). This is what makes gradient evaluation
 //! competitive with compiled code.
@@ -96,6 +96,8 @@ impl Support {
 /// ```
 #[derive(Clone, Copy, Debug)]
 pub struct Ordered<D> {
+    /// Base distribution. Its density is restricted to strictly increasing
+    /// events (without renormalization) and its draws are sorted per event.
     pub base: D,
     k: usize,
 }
@@ -161,6 +163,7 @@ impl<'a, R: Real> Param<'a, R> {
         }
     }
 
+    /// True if the parameter has no elements.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
@@ -215,6 +218,7 @@ pub struct ParamGrad<'a, R: Real> {
 }
 
 impl<'a, R: Real> ParamGrad<'a, R> {
+    /// Start accumulating partials for `param`.
     #[inline]
     pub fn new(param: Param<'a, R>) -> Self {
         ParamGrad { param, sum: 0.0 }
@@ -242,6 +246,7 @@ impl<'a, R: Real> ParamGrad<'a, R> {
 /// Element type of a parameter slice. Implemented for `f64` (constant data,
 /// valid for any `R`) and for [`Var`] (when `R = Var`).
 pub trait ParamElem<R>: Copy {
+    /// Wrap a slice of this element type as a vector [`Param`].
     fn slice_param(xs: &[Self]) -> Param<'_, R>;
 }
 
@@ -262,6 +267,7 @@ impl ParamElem<Var> for Var {
 /// Conversion into a [`Param`]. Implemented for `f64`, `R`, `&[T]`, `&Vec<T>`,
 /// `&[T; N]` (with `T` = `f64` or `R`), and `Param` itself.
 pub trait IntoParam<'a, R> {
+    /// Convert into a [`Param`].
     fn into_param(self) -> Param<'a, R>;
 }
 
@@ -311,11 +317,14 @@ impl<'a, R: Real, T: ParamElem<R>, const N: usize> IntoParam<'a, R> for &'a [T; 
 /// observed data.
 #[derive(Clone, Copy, Debug)]
 pub enum Value<'a, R> {
+    /// Latent values, differentiable when `R = Var`.
     Latent(&'a [R]),
+    /// Observed data (constants).
     Data(&'a [f64]),
 }
 
 impl<'a, R: Real> Value<'a, R> {
+    /// Number of elements.
     #[inline]
     pub fn len(&self) -> usize {
         match self {
@@ -323,10 +332,12 @@ impl<'a, R: Real> Value<'a, R> {
             Value::Data(v) => v.len(),
         }
     }
+    /// True if there are no elements.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
+    /// Numeric value of element `i`.
     #[inline]
     pub fn get(&self, i: usize) -> f64 {
         match self {
@@ -352,6 +363,7 @@ pub trait Distribution<R: Real> {
     /// Total number of scalars in one draw.
     fn len(&self) -> usize;
 
+    /// True if a draw has no elements.
     #[inline]
     fn is_empty(&self) -> bool {
         self.len() == 0
@@ -414,19 +426,37 @@ pub trait Distribution<R: Real> {
 /// (`AutoDelta`) and to record fixed values as sample sites.
 #[derive(Clone, Copy, Debug)]
 pub struct Delta<'a, R> {
+    /// Location of the point mass.
     pub value: Param<'a, R>,
+    /// Support reported to the model layer (defaults to [`Support::Real`]).
     pub support: Support,
+    event_len: usize,
 }
 
 impl<'a, R: Real> Delta<'a, R> {
+    /// Point mass at `value` with real support and scalar events.
     pub fn new(value: impl IntoParam<'a, R>) -> Self {
         Delta {
             value: value.into_param(),
             support: Support::Real,
+            event_len: 1,
         }
     }
+    /// Report `support` instead of the real line (e.g. so an `AutoDelta`
+    /// guide hands the model a value on the right constraint).
     pub fn with_support(mut self, support: Support) -> Self {
         self.support = support;
+        self
+    }
+    /// Report events of length `k` (e.g. `k` for a point mass on a
+    /// `k`-simplex, `k * k` for a Cholesky factor). `value.len()` must be a
+    /// multiple of `k`.
+    pub fn with_event_len(mut self, k: usize) -> Self {
+        assert!(
+            k > 0 && self.value.len().is_multiple_of(k),
+            "Delta: event_len must divide the value length"
+        );
+        self.event_len = k;
         self
     }
 }
@@ -434,6 +464,9 @@ impl<'a, R: Real> Delta<'a, R> {
 impl<'a, R: Real> Distribution<R> for Delta<'a, R> {
     fn len(&self) -> usize {
         self.value.len()
+    }
+    fn event_len(&self) -> usize {
+        self.event_len
     }
     fn support(&self) -> Support {
         self.support
@@ -462,7 +495,9 @@ impl<'a, R: Real> Distribution<R> for Delta<'a, R> {
 /// hand the model a constrained value.
 #[derive(Clone, Copy, Debug)]
 pub struct Transformed<D> {
+    /// The distribution on unconstrained space.
     pub base: D,
+    /// Support whose constraining transform is applied to base draws.
     pub support: Support,
     event_len: usize,
 }

@@ -23,6 +23,8 @@ pub struct AutoDelta {
 }
 
 impl AutoDelta {
+    /// Build a MAP guide for `model`. Every point mass starts at the image of
+    /// the unconstrained origin (e.g. `1` for a positive site).
     pub fn new<M: Model>(model: &M) -> Self {
         AutoDelta {
             layout: SiteLayout::discover(model),
@@ -35,7 +37,10 @@ impl Model for AutoDelta {
         for s in &self.layout.sites {
             let init = interior_init(s.support, s.unconstrained_len, s.event_len);
             let v = h.param(&format!("{}_auto_loc", s.name), &init, s.support);
-            h.sample_vec(&s.name, Delta::new(&v).with_support(s.support));
+            h.sample_vec(
+                &s.name,
+                Delta::new(&v).with_support(s.support).with_event_len(s.event_len),
+            );
         }
     }
 }
@@ -46,16 +51,20 @@ impl Model for AutoDelta {
 /// Parameters: `"{site}_auto_loc"` (unconstrained), `"{site}_auto_scale"` (positive).
 pub struct AutoDiagonalNormal {
     layout: SiteLayout,
+    /// Initial standard deviation of every coordinate (default `0.1`).
     pub init_scale: f64,
 }
 
 impl AutoDiagonalNormal {
+    /// Build a mean-field guide for `model`, with locations at the
+    /// unconstrained origin and scales at `init_scale`.
     pub fn new<M: Model>(model: &M) -> Self {
         AutoDiagonalNormal {
             layout: SiteLayout::discover(model),
             init_scale: 0.1,
         }
     }
+    /// Set the initial standard deviation of every coordinate.
     pub fn init_scale(mut self, s: f64) -> Self {
         self.init_scale = s;
         self
@@ -86,16 +95,20 @@ impl Model for AutoDiagonalNormal {
 /// `d x d` lower Cholesky factor).
 pub struct AutoMultivariateNormal {
     layout: SiteLayout,
+    /// Initial scale of the diagonal of the Cholesky factor (default `0.1`).
     pub init_scale: f64,
 }
 
 impl AutoMultivariateNormal {
+    /// Build a full-rank guide for `model`, with location at the unconstrained
+    /// origin and a diagonal initial covariance `init_scale^2 * I`.
     pub fn new<M: Model>(model: &M) -> Self {
         AutoMultivariateNormal {
             layout: SiteLayout::discover(model),
             init_scale: 0.1,
         }
     }
+    /// Set the initial scale of the Cholesky factor's diagonal.
     pub fn init_scale(mut self, s: f64) -> Self {
         self.init_scale = s;
         self
