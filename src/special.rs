@@ -173,12 +173,12 @@ mod tests {
     #[test]
     fn digamma_known_values() {
         // psi(1) = -gamma
-        assert!((digamma(1.0) + 0.5772156649015329).abs() < 1e-12);
+        assert!((digamma(1.0) + std::f64::consts::EULER_GAMMA).abs() < 1e-12);
         // psi(0.5) = -gamma - 2 ln 2
-        assert!((digamma(0.5) + 0.5772156649015329 + 2.0 * 2f64.ln()).abs() < 1e-12);
+        assert!((digamma(0.5) + std::f64::consts::EULER_GAMMA + 2.0 * 2f64.ln()).abs() < 1e-12);
         // psi(10) = H_9 - gamma
         let h9: f64 = (1..=9).map(|k| 1.0 / k as f64).sum();
-        assert!((digamma(10.0) - (h9 - 0.5772156649015329)).abs() < 1e-12);
+        assert!((digamma(10.0) - (h9 - std::f64::consts::EULER_GAMMA)).abs() < 1e-12);
         // negative argument via reflection
         assert!((digamma(-0.5) - 0.03648997397857652).abs() < 1e-10);
     }
