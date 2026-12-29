@@ -63,6 +63,7 @@ for how it maps onto pyroxide's handler model without coroutines.
 | truncated / censored | LeftTruncated, RightTruncated, TwoSidedTruncated, TruncatedNormal, TruncatedCauchy, Censored | ⬜ | P1 |
 | discrete | Bernoulli, Binomial, Poisson, Categorical | ✅ (observe only) | |
 | | Geometric, NegativeBinomial, DiscreteUniform, Multinomial, OrderedLogistic, BetaBinomial, DirichletMultinomial, GammaPoisson | ⬜ | P1 |
+| fused GLM likelihoods | `BernoulliLogitGlm`, `PoissonLogGlm`, `NormalIdGlm` (one tape node per regression; cf. Stan `*_glm`, no NumPyro equivalent needed under XLA) | ✅ (observe only) | |
 | zero-inflated / hurdle | ZeroInflatedPoisson, ZeroInflated*, Hurdle* | ⬜ | P1 |
 | multivariate | Dirichlet, MultivariateNormal, LKJCholesky | ✅ | |
 | | LKJ (full matrix), MultivariateStudentT, LowRankMultivariateNormal, MatrixNormal, Wishart, InverseWishart, GaussianRandomWalk, GaussianStateSpace, CAR, ZeroSumNormal, GaussianCopula | ⬜ | P1–P2 |

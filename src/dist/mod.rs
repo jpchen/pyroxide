@@ -31,10 +31,12 @@ use crate::ad::{NodeBuilder, Real, Var};
 
 mod continuous;
 mod discrete;
+mod glm;
 mod multivariate;
 
 pub use continuous::*;
 pub use discrete::*;
+pub use glm::*;
 pub use multivariate::*;
 
 /// The support of a distribution, used to choose the bijection to
