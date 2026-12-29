@@ -32,7 +32,7 @@ use std::cell::RefCell;
 use rand::{Rng, RngCore};
 use rand_distr::Distribution as _;
 
-use super::{Distribution, Support, Value};
+use super::{pointwise, Distribution, Support, Value};
 use crate::ad::{sigmoid_f64, softplus_sigmoid_f64, NodeBuilder, Real};
 use crate::special::ln_gamma;
 
@@ -162,12 +162,16 @@ impl<'a, R: Real> Distribution<R> for BernoulliLogitGlm<'a, R> {
     }
     fn log_prob_value(&self, x: Value<'_, R>) -> R {
         let y = data(&x, "BernoulliLogitGlm");
+        let rec = pointwise::recording::<R>();
         let (b, total) = self.0.eval(|eta, i| {
             let yi = y[i];
             if yi != 0.0 && yi != 1.0 {
                 return (f64::NEG_INFINITY, 0.0);
             }
             let (sp, sg) = softplus_sigmoid_f64(eta);
+            if rec {
+                pointwise::push(yi * eta - sp);
+            }
             (yi * eta - sp, yi - sg)
         });
         b.finish(total)
@@ -206,13 +210,18 @@ impl<'a, R: Real> Distribution<R> for PoissonLogGlm<'a, R> {
     }
     fn log_prob_value(&self, x: Value<'_, R>) -> R {
         let y = data(&x, "PoissonLogGlm");
+        let rec = pointwise::recording::<R>();
         let (b, total) = self.0.eval(|eta, i| {
             let yi = y[i];
             if yi < 0.0 {
                 return (f64::NEG_INFINITY, 0.0);
             }
             let rate = eta.exp();
-            (yi * eta - rate - ln_gamma(yi + 1.0), yi - rate)
+            let lp = yi * eta - rate - ln_gamma(yi + 1.0);
+            if rec {
+                pointwise::push(lp);
+            }
+            (lp, yi - rate)
         });
         b.finish(total)
     }
@@ -259,9 +268,13 @@ impl<'a, R: Real> Distribution<R> for NormalIdGlm<'a, R> {
         let s = self.sigma.value();
         let inv_var = 1.0 / (s * s);
         let mut ss = 0.0; // sum of squared residuals
+        let rec = pointwise::recording::<R>();
         let (mut b, quad) = self.lin.eval(|eta, i| {
             let r = y[i] - eta;
             ss += r * r;
+            if rec {
+                pointwise::push(-0.5 * r * r * inv_var - s.ln() - 0.5 * (2.0 * std::f64::consts::PI).ln());
+            }
             (-0.5 * r * r * inv_var, r * inv_var)
         });
         let n = self.lin.n as f64;

@@ -1,7 +1,11 @@
 //! The [`Kernel`] trait, the [`MCMC`] driver (warmup, sampling, parallel
-//! chains) and the [`Samples`] container.
+//! chains, thinning, checkpoints) and the [`Samples`] container.
 
 use std::collections::HashMap;
+use std::io::IsTerminal;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::time::Instant;
 
 use rand::{Rng, SeedableRng};
 use rand_xoshiro::Xoshiro256PlusPlus;
@@ -56,6 +60,39 @@ pub trait Kernel: Sync {
     fn position_of(state: &Self::State, w: usize) -> &[f64] {
         debug_assert_eq!(w, 0);
         Self::position(state)
+    }
+}
+
+/// A reference to a kernel is a kernel, so one kernel can back several
+/// [`MCMC`] configurations.
+impl<K: Kernel> Kernel for &K {
+    type State = K::State;
+    fn potential(&self) -> &dyn Potential {
+        (**self).potential()
+    }
+    fn init(&self, z: Vec<f64>, num_warmup: usize, rng: &mut ChainRng) -> Self::State {
+        (**self).init(z, num_warmup, rng)
+    }
+    fn step(&self, state: &mut Self::State, rng: &mut ChainRng) {
+        (**self).step(state, rng)
+    }
+    fn position(state: &Self::State) -> &[f64] {
+        K::position(state)
+    }
+    fn stat_names(&self) -> &'static [&'static str] {
+        (**self).stat_names()
+    }
+    fn stats(&self, state: &Self::State, out: &mut [f64]) {
+        (**self).stats(state, out)
+    }
+    fn is_ensemble(&self) -> bool {
+        (**self).is_ensemble()
+    }
+    fn init_ensemble(&self, zs: Vec<Vec<f64>>, num_warmup: usize, rng: &mut ChainRng) -> Self::State {
+        (**self).init_ensemble(zs, num_warmup, rng)
+    }
+    fn position_of(state: &Self::State, w: usize) -> &[f64] {
+        K::position_of(state, w)
     }
 }
 
@@ -125,6 +162,39 @@ impl Array {
     fn draw_mut(&mut self, chain: usize, draw: usize) -> &mut [f64] {
         let s = (chain * self.draws + draw) * self.len;
         &mut self.data[s..s + self.len]
+    }
+
+    /// Apply `f` to every value.
+    pub fn map_in_place(&mut self, f: impl Fn(f64) -> f64) {
+        self.data.iter_mut().for_each(|v| *v = f(*v));
+    }
+
+    /// Overwrite the whole array from flat `[(chain, draw, element)]` data.
+    pub fn fill_from(&mut self, data: &[f64]) {
+        self.data.copy_from_slice(data);
+    }
+
+    /// Join the elements of several arrays with the same chains and draws
+    /// (e.g. the log-likelihoods of several observed sites).
+    pub fn concat(arrays: &[&Array]) -> Array {
+        let first = arrays.first().expect("Array::concat: no arrays");
+        let len = arrays.iter().map(|a| a.len).sum();
+        let mut out = Array::new(first.chains, first.draws, len);
+        for c in 0..first.chains {
+            for d in 0..first.draws {
+                let mut o = 0;
+                for a in arrays {
+                    assert_eq!(
+                        (a.chains, a.draws),
+                        (first.chains, first.draws),
+                        "Array::concat: arrays disagree on chains x draws"
+                    );
+                    out.draw_mut(c, d)[o..o + a.len].copy_from_slice(a.draw(c, d));
+                    o += a.len;
+                }
+            }
+        }
+        out
     }
 
     /// All draws of element `j`, chain by chain.
@@ -266,6 +336,112 @@ impl Samples {
     }
 }
 
+/// The state of every chain between runs: kernel states (including adapted
+/// step sizes and mass matrices) and random number generators.
+///
+/// Returned by [`MCMC::warmup`] and [`MCMC::run_with_checkpoint`], consumed by
+/// [`MCMC::resume`]. This is the counterpart of numpyro's `post_warmup_state`.
+pub struct Checkpoint<K: Kernel> {
+    /// One kernel state per chain (a single state holding all walkers for
+    /// ensemble kernels).
+    pub states: Vec<K::State>,
+    /// Iterations each chain has completed, warmup included.
+    pub iterations: usize,
+    rngs: Vec<ChainRng>,
+    walkers: usize,
+    seed: u64,
+}
+
+impl<K: Kernel> Clone for Checkpoint<K> {
+    fn clone(&self) -> Self {
+        Checkpoint {
+            states: self.states.clone(),
+            iterations: self.iterations,
+            rngs: self.rngs.clone(),
+            walkers: self.walkers,
+            seed: self.seed,
+        }
+    }
+}
+
+/// A live, single-line progress report shared by all chains.
+struct Progress {
+    enabled: bool,
+    live: bool,
+    total: usize,
+    warmup_total: usize,
+    done: AtomicUsize,
+    divergences: AtomicUsize,
+    start: Instant,
+    last_draw: Mutex<Instant>,
+}
+
+impl Progress {
+    fn new(enabled: bool, chains: usize, iterations: usize, warmup: usize) -> Self {
+        let now = Instant::now();
+        Progress {
+            enabled,
+            live: enabled && std::io::stderr().is_terminal(),
+            total: chains * iterations,
+            warmup_total: chains * warmup,
+            done: AtomicUsize::new(0),
+            divergences: AtomicUsize::new(0),
+            start: now,
+            last_draw: Mutex::new(now),
+        }
+    }
+
+    fn line(&self, done: usize) -> String {
+        let secs = self.start.elapsed().as_secs_f64();
+        let frac = done as f64 / self.total.max(1) as f64;
+        let filled = (frac * 24.0).round() as usize;
+        let rate = done as f64 / secs.max(1e-9);
+        let eta = (self.total - done) as f64 / rate.max(1e-9);
+        format!(
+            "{} [{}{}] {:3.0}% {}/{} it, {:.0} it/s, {} divergences, {:.1}s elapsed, {:.1}s left",
+            if done < self.warmup_total {
+                "warmup"
+            } else {
+                "sample"
+            },
+            "#".repeat(filled),
+            "-".repeat(24 - filled),
+            100.0 * frac,
+            done,
+            self.total,
+            rate,
+            self.divergences.load(Ordering::Relaxed),
+            secs,
+            eta
+        )
+    }
+
+    /// Record one finished iteration of one chain.
+    #[inline]
+    fn tick(&self, diverged: bool) {
+        if !self.live {
+            return;
+        }
+        if diverged {
+            self.divergences.fetch_add(1, Ordering::Relaxed);
+        }
+        let done = self.done.fetch_add(1, Ordering::Relaxed) + 1;
+        if done % 16 != 0 && done != self.total {
+            return;
+        }
+        // whichever chain gets the lock redraws, at most ten times a second
+        if let Ok(mut last) = self.last_draw.try_lock() {
+            if last.elapsed().as_millis() >= 100 || done == self.total {
+                *last = Instant::now();
+                eprint!("\r\x1b[2K{}", self.line(done));
+                if done == self.total {
+                    eprintln!();
+                }
+            }
+        }
+    }
+}
+
 /// Runs warmup and sampling for one or more chains of a [`Kernel`].
 ///
 /// ```no_run
@@ -276,13 +452,25 @@ impl Samples {
 /// let samples = mcmc.run(0);
 /// samples.print_summary();
 /// ```
+///
+/// To reuse an adapted sampler, keep the [`Checkpoint`]:
+///
+/// ```no_run
+/// # use pyroxide::infer::*;
+/// # use pyroxide::Var;
+/// # let potential = FnPotential::new(2, |z: &[Var]| (z[0] * z[0] + z[1] * z[1]) * 0.5);
+/// let mcmc = MCMC::new(HmcKernel::nuts(potential), 500, 1000).num_chains(4);
+/// let (first, checkpoint) = mcmc.run_with_checkpoint(0);
+/// let (more, _) = mcmc.resume(checkpoint); // 1000 more draws per chain, no new warmup
+/// ```
 pub struct MCMC<K: Kernel> {
     /// The transition kernel, shared by all chains.
     pub kernel: K,
     /// Warmup (adaptation) iterations per chain; these draws are discarded
     /// unless [`collect_warmup`](Self::collect_warmup) is set.
     pub num_warmup: usize,
-    /// Post-warmup draws kept per chain.
+    /// Post-warmup iterations per chain (the number of draws kept is
+    /// `num_samples / thinning`).
     pub num_samples: usize,
     /// Number of chains (default `1`); see [`num_chains`](Self::num_chains).
     pub num_chains: usize,
@@ -290,10 +478,12 @@ pub struct MCMC<K: Kernel> {
     pub init: InitStrategy,
     /// Keep warmup draws in the output (they precede the post-warmup draws).
     pub collect_warmup: bool,
-    /// Print a one-line progress report per chain.
+    /// Report progress on standard error.
     pub progress: bool,
     /// Run chains on separate threads (rayon). Sequential if false.
     pub parallel: bool,
+    /// Keep every `thinning`-th draw (default `1`: keep all).
+    pub thinning: usize,
 }
 
 impl<K: Kernel> MCMC<K> {
@@ -310,6 +500,7 @@ impl<K: Kernel> MCMC<K> {
             collect_warmup: false,
             progress: false,
             parallel: true,
+            thinning: 1,
         }
     }
     /// Number of chains (default `1`). For ensemble kernels this is the number
@@ -334,7 +525,10 @@ impl<K: Kernel> MCMC<K> {
         self.collect_warmup = b;
         self
     }
-    /// Print a one-line progress report per chain and phase (default `false`).
+    /// Report progress on standard error (default `false`): a live
+    /// single-line bar with iteration rate, divergence count and time left
+    /// when standard error is a terminal, otherwise one line per chain and
+    /// phase.
     pub fn progress(mut self, b: bool) -> Self {
         self.progress = b;
         self
@@ -343,6 +537,14 @@ impl<K: Kernel> MCMC<K> {
     /// either way: each chain has its own seeded RNG.
     pub fn parallel(mut self, b: bool) -> Self {
         self.parallel = b;
+        self
+    }
+    /// Keep every `n`-th draw of each phase (default `1`). The chain still
+    /// runs `num_samples` post-warmup iterations and returns
+    /// `num_samples / n` of them, as in numpyro.
+    pub fn thinning(mut self, n: usize) -> Self {
+        assert!(n >= 1, "thinning must be at least 1");
+        self.thinning = n;
         self
     }
 
@@ -381,57 +583,111 @@ impl<K: Kernel> MCMC<K> {
         unreachable!()
     }
 
-    /// Run one chain (or one ensemble of `walkers` walkers) and return one
-    /// output per walker.
-    fn run_chain(&self, chain: usize, mut rng: ChainRng, walkers: usize) -> Vec<ChainOutput> {
-        let zs: Vec<Vec<f64>> = (0..walkers).map(|_| self.initial_position(&mut rng)).collect();
-        let d = zs[0].len();
-        let mut state = if walkers == 1 {
-            self.kernel
-                .init(zs.into_iter().next().unwrap(), self.num_warmup, &mut rng)
+    /// Initialize every chain: positions, kernel states and generators.
+    fn start(&self, seed: u64) -> Checkpoint<K> {
+        let master = ChainRng::seed_from_u64(seed);
+        let (walkers, mut rngs) = if self.kernel.is_ensemble() {
+            let d = self.kernel.potential().dim();
+            let mut walkers = if self.num_chains > 1 {
+                self.num_chains
+            } else {
+                (2 * d).max(4)
+            };
+            if walkers % 2 == 1 {
+                walkers += 1;
+            }
+            (walkers, vec![master])
         } else {
-            self.kernel.init_ensemble(zs, self.num_warmup, &mut rng)
+            let rngs = (0..self.num_chains)
+                .scan(master, |r, _| {
+                    let mine = r.clone();
+                    r.long_jump();
+                    Some(mine)
+                })
+                .collect();
+            (1, rngs)
         };
+        let init = |rng: &mut ChainRng| {
+            let mut zs: Vec<Vec<f64>> = (0..walkers).map(|_| self.initial_position(rng)).collect();
+            if walkers == 1 {
+                self.kernel.init(zs.pop().unwrap(), self.num_warmup, rng)
+            } else {
+                self.kernel.init_ensemble(zs, self.num_warmup, rng)
+            }
+        };
+        let states = if self.parallel && rngs.len() > 1 {
+            rngs.par_iter_mut().map(init).collect()
+        } else {
+            rngs.iter_mut().map(init).collect()
+        };
+        Checkpoint {
+            states,
+            iterations: 0,
+            rngs,
+            walkers,
+            seed,
+        }
+    }
+
+    /// Whether the draw produced by (0-based) iteration `it` is kept.
+    fn keeps(&self, it: usize) -> bool {
+        if it < self.num_warmup {
+            self.collect_warmup && (it + 1) % self.thinning == 0
+        } else {
+            (it - self.num_warmup + 1) % self.thinning == 0
+        }
+    }
+
+    /// Advance one chain (or one ensemble of `walkers` walkers) by `n`
+    /// iterations starting at iteration `first`; one output per walker.
+    fn run_chain(
+        &self,
+        chain: usize,
+        state: &mut K::State,
+        rng: &mut ChainRng,
+        walkers: usize,
+        first: usize,
+        n: usize,
+        collect: bool,
+        progress: &Progress,
+    ) -> Vec<ChainOutput> {
+        let d = K::position_of(state, 0).len();
         let names = self.kernel.stat_names();
-        let total = self.num_warmup + self.num_samples;
-        let collected = if self.collect_warmup {
-            total
+        let stat = |name: &str| names.iter().position(|s| *s == name);
+        let diverging = stat("diverging");
+        let kept = if collect {
+            (first..first + n).filter(|it| self.keeps(*it)).count()
         } else {
-            self.num_samples
+            0
         };
-        let mut positions: Vec<Vec<f64>> = (0..walkers).map(|_| Vec::with_capacity(collected * d)).collect();
-        let mut stats = vec![Vec::with_capacity(collected); names.len()];
+        let mut positions: Vec<Vec<f64>> = (0..walkers).map(|_| Vec::with_capacity(kept * d)).collect();
+        let mut stats = vec![Vec::with_capacity(kept); names.len()];
         let mut buf = vec![0.0; names.len()];
-        let start = std::time::Instant::now();
-        for it in 0..total {
-            self.kernel.step(&mut state, &mut rng);
-            if self.collect_warmup || it >= self.num_warmup {
+        let start = Instant::now();
+        for it in first..first + n {
+            self.kernel.step(state, rng);
+            let keep = collect && self.keeps(it);
+            if keep || progress.live {
+                self.kernel.stats(state, &mut buf);
+            }
+            if keep {
                 for (w, pos) in positions.iter_mut().enumerate() {
-                    pos.extend_from_slice(K::position_of(&state, w));
+                    pos.extend_from_slice(K::position_of(state, w));
                 }
-                self.kernel.stats(&state, &mut buf);
                 for (s, v) in stats.iter_mut().zip(&buf) {
                     s.push(*v);
                 }
             }
-            if self.progress && (it + 1 == self.num_warmup || it + 1 == total) {
+            progress.tick(diverging.is_some_and(|i| buf[i] > 0.5));
+            if progress.enabled && !progress.live && (it + 1 == self.num_warmup || it + 1 == first + n) {
                 let phase = if it + 1 == self.num_warmup {
                     "warmup"
                 } else {
                     "sample"
                 };
-                let mut b = vec![0.0; names.len()];
-                self.kernel.stats(&state, &mut b);
-                let ap = names
-                    .iter()
-                    .position(|n| *n == "mean_accept_prob")
-                    .map(|i| b[i])
-                    .unwrap_or(f64::NAN);
-                let ss = names
-                    .iter()
-                    .position(|n| *n == "step_size")
-                    .map(|i| b[i])
-                    .unwrap_or(f64::NAN);
+                self.kernel.stats(state, &mut buf);
+                let ap = stat("mean_accept_prob").map(|i| buf[i]).unwrap_or(f64::NAN);
+                let ss = stat("step_size").map(|i| buf[i]).unwrap_or(f64::NAN);
                 eprintln!(
                     "chain {chain}: {phase} done ({} it, {:.2}s) mean accept prob {ap:.3}, step size {ss:.3e}",
                     it + 1,
@@ -445,8 +701,32 @@ impl<K: Kernel> MCMC<K> {
                 positions: p,
                 stats: stats.clone(),
                 dim: d,
+                draws: kept,
             })
             .collect()
+    }
+
+    /// Advance every chain of `ckpt` by `n` iterations.
+    fn advance(&self, ckpt: &mut Checkpoint<K>, n: usize, collect: bool) -> Vec<ChainOutput> {
+        let (first, walkers) = (ckpt.iterations, ckpt.walkers);
+        let warmup_left = self.num_warmup.saturating_sub(first).min(n);
+        let progress = Progress::new(self.progress, ckpt.states.len(), n, warmup_left);
+        let chains: Vec<_> = ckpt
+            .states
+            .iter_mut()
+            .zip(ckpt.rngs.iter_mut())
+            .enumerate()
+            .collect();
+        let run = |(c, (state, rng)): (usize, (&mut K::State, &mut ChainRng))| {
+            self.run_chain(c, state, rng, walkers, first, n, collect, &progress)
+        };
+        let outputs: Vec<ChainOutput> = if self.parallel && chains.len() > 1 {
+            chains.into_par_iter().flat_map_iter(run).collect()
+        } else {
+            chains.into_iter().flat_map(run).collect()
+        };
+        ckpt.iterations += n;
+        outputs
     }
 
     /// Run all chains and return postprocessed samples.
@@ -455,38 +735,35 @@ impl<K: Kernel> MCMC<K> {
     /// of walkers (rounded up to an even number; default `max(4, 2 * dim)` when
     /// left at 1) and every walker is reported as a chain.
     pub fn run(&self, seed: u64) -> Samples {
-        let master = ChainRng::seed_from_u64(seed);
-        if self.kernel.is_ensemble() {
-            let d = self.kernel.potential().dim();
-            let mut walkers = if self.num_chains > 1 {
-                self.num_chains
-            } else {
-                (2 * d).max(4)
-            };
-            if walkers % 2 == 1 {
-                walkers += 1;
-            }
-            return self.assemble(self.run_chain(0, master, walkers), seed);
-        }
-        let rngs: Vec<ChainRng> = (0..self.num_chains)
-            .scan(master, |r, _| {
-                let mine = r.clone();
-                r.long_jump();
-                Some(mine)
-            })
-            .collect();
-        let outputs: Vec<ChainOutput> = if self.parallel && self.num_chains > 1 {
-            rngs.into_par_iter()
-                .enumerate()
-                .flat_map(|(c, rng)| self.run_chain(c, rng, 1))
-                .collect()
-        } else {
-            rngs.into_iter()
-                .enumerate()
-                .flat_map(|(c, rng)| self.run_chain(c, rng, 1))
-                .collect()
-        };
-        self.assemble(outputs, seed)
+        self.run_with_checkpoint(seed).0
+    }
+
+    /// [`run`](Self::run), also returning the final state of every chain so
+    /// that sampling can be continued with [`resume`](Self::resume).
+    pub fn run_with_checkpoint(&self, seed: u64) -> (Samples, Checkpoint<K>) {
+        let mut ckpt = self.start(seed);
+        let outputs = self.advance(&mut ckpt, self.num_warmup + self.num_samples, true);
+        (self.assemble(outputs, seed), ckpt)
+    }
+
+    /// Run only the warmup phase and return the adapted chains (numpyro's
+    /// `MCMC.warmup`). Warmup draws are discarded. Follow with
+    /// [`resume`](Self::resume), possibly several times or from clones of the
+    /// checkpoint.
+    pub fn warmup(&self, seed: u64) -> Checkpoint<K> {
+        let mut ckpt = self.start(seed);
+        self.advance(&mut ckpt, self.num_warmup, false);
+        ckpt
+    }
+
+    /// Continue the chains of `checkpoint` for `num_samples` more iterations
+    /// without re-initializing or re-adapting, and return the new draws with
+    /// the updated checkpoint. The checkpoint must come from this kernel with
+    /// the same number of warmup iterations.
+    pub fn resume(&self, mut checkpoint: Checkpoint<K>) -> (Samples, Checkpoint<K>) {
+        let seed = checkpoint.seed.wrapping_add(checkpoint.iterations as u64);
+        let outputs = self.advance(&mut checkpoint, self.num_samples, true);
+        (self.assemble(outputs, seed), checkpoint)
     }
 
     fn assemble(&self, outputs: Vec<ChainOutput>, seed: u64) -> Samples {
@@ -494,11 +771,7 @@ impl<K: Kernel> MCMC<K> {
         // generator for potentials whose postprocessing draws discrete sites
         let mut post_rng = ChainRng::seed_from_u64(seed ^ 0x5DEE_CE66_D1CE_5EED);
         let names = self.kernel.stat_names();
-        let draws = if self.collect_warmup {
-            self.num_warmup + self.num_samples
-        } else {
-            self.num_samples
-        };
+        let draws = outputs[0].draws;
         let chains = outputs.len();
         let d = outputs[0].dim;
         // discover site names/lengths from the first draw
@@ -546,4 +819,5 @@ struct ChainOutput {
     positions: Vec<f64>,
     stats: Vec<Vec<f64>>,
     dim: usize,
+    draws: usize,
 }

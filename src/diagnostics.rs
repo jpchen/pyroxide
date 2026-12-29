@@ -4,6 +4,10 @@
 //!
 //! All functions take chains as `&[Vec<f64>]` (one vector of draws per chain).
 
+pub mod compare;
+
+pub use compare::{elpd_diff, loo, psis_log_weights, waic, Elpd};
+
 use rustfft::num_complex::Complex;
 use rustfft::FftPlanner;
 

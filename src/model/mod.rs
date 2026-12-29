@@ -41,9 +41,11 @@ use rand::RngCore;
 use crate::ad::Real;
 use crate::dist::{Distribution, Support};
 
+pub mod loglik;
 pub mod predictive;
 pub mod transform;
 
+pub use loglik::log_likelihood;
 pub use predictive::Predictive;
 
 /// The interface a model program uses to declare random variables.

@@ -3,7 +3,7 @@
 use rand::{Rng, RngCore};
 use rand_distr::{Distribution as _, StandardNormal};
 
-use super::{Distribution, IntoParam, Param, Support, Value, LN_2PI};
+use super::{pointwise, Distribution, IntoParam, Param, Support, Value, LN_2PI};
 use crate::ad::{NodeBuilder, Real};
 use crate::linalg;
 use crate::special::{digamma, ln_gamma};
@@ -87,6 +87,9 @@ impl<'a, R: Real> Distribution<R> for Dirichlet<'a, R> {
                     break;
                 }
                 lp += -ln_gamma(aj) + (aj - 1.0) * xj.ln();
+            }
+            if pointwise::recording::<R>() {
+                pointwise::push(if valid { lp } else { f64::NEG_INFINITY });
             }
             if !valid {
                 total = f64::NEG_INFINITY;
@@ -236,6 +239,9 @@ impl<'a, R: Real> Distribution<R> for MultivariateNormal<'a, R> {
             linalg::solve_lower(&l, k, &d, &mut y);
             let quad: f64 = y.iter().map(|v| v * v).sum();
             total += -0.5 * quad - log_det - 0.5 * k as f64 * LN_2PI;
+            if pointwise::recording::<R>() {
+                pointwise::push(-0.5 * quad - log_det - 0.5 * k as f64 * LN_2PI);
+            }
             if R::DIFFERENTIABLE {
                 // dx = -L^{-T} y
                 linalg::solve_lower_transpose(&l, k, &y, &mut dx);

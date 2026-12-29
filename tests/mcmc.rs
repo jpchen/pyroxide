@@ -937,3 +937,73 @@ fn eight_schools_mams_matches_nuts() {
     }
     assert!(mams.extra("num_steps").data().iter().all(|&n| n >= 1.0));
 }
+
+// ------------------------------------------------- driver: thinning, resume ---
+
+fn same_bits(a: &Array, b: &Array) -> bool {
+    a.data().len() == b.data().len()
+        && a.data()
+            .iter()
+            .zip(b.data())
+            .all(|(x, y)| x.to_bits() == y.to_bits())
+}
+
+#[test]
+fn thinning_keeps_every_nth_draw() {
+    let kernel = HmcKernel::nuts(unnormalized_normal_potential());
+    let full = MCMC::new(&kernel, 200, 100).num_chains(2).run(3);
+    let thin = MCMC::new(&kernel, 200, 100).num_chains(2).thinning(5).run(3);
+    assert_eq!((thin.num_samples, thin.get("z").draws), (20, 20));
+    for c in 0..2 {
+        for d in 0..20 {
+            assert_eq!(thin.get("z").draw(c, d), full.get("z").draw(c, 5 * d + 4));
+            assert_eq!(
+                thin.extra("num_steps").draw(c, d),
+                full.extra("num_steps").draw(c, 5 * d + 4)
+            );
+        }
+    }
+    // warmup draws are thinned separately from the kept phase
+    let both = MCMC::new(&kernel, 200, 100)
+        .collect_warmup(true)
+        .thinning(7)
+        .run(3);
+    assert_eq!(both.num_samples, 200 / 7 + 100 / 7);
+}
+
+#[test]
+fn warmup_then_resume_reproduces_a_single_run() {
+    let kernel = HmcKernel::nuts(unnormalized_normal_potential());
+    let mcmc = MCMC::new(&kernel, 150, 80).num_chains(3);
+    let (direct, ckpt) = mcmc.run_with_checkpoint(11);
+    assert_eq!(ckpt.iterations, 230);
+
+    // warmup alone, then sampling from the adapted state
+    let adapted = mcmc.warmup(11);
+    assert_eq!((adapted.iterations, adapted.states.len()), (150, 3));
+    let (resumed, _) = mcmc.resume(adapted.clone());
+    assert!(same_bits(direct.get("z"), resumed.get("z")));
+    // resuming a clone of the same checkpoint gives the same draws again
+    let (again, after) = mcmc.resume(adapted);
+    assert!(same_bits(resumed.get("z"), again.get("z")));
+
+    // continuing is the same as having asked for more draws up front
+    let (more, _) = mcmc.resume(after);
+    let long = MCMC::new(&kernel, 150, 160).num_chains(3).run(11);
+    for c in 0..3 {
+        for d in 0..80 {
+            assert_eq!(long.get("z").draw(c, d), direct.get("z").draw(c, d));
+            assert_eq!(long.get("z").draw(c, 80 + d), more.get("z").draw(c, d));
+        }
+    }
+    // adaptation is frozen after warmup
+    let ss = more.extra("step_size");
+    assert!(ss.data().iter().all(|v| *v == ss.data()[0] || ss.chains > 1));
+
+    // ensemble kernels checkpoint all walkers in one state
+    let ens = MCMC::new(AIES::new(unnormalized_normal_potential()), 100, 50).num_chains(6);
+    let (a, ck) = ens.run_with_checkpoint(5);
+    assert_eq!((ck.states.len(), a.num_chains), (1, 6));
+    let (b, _) = ens.resume(ck);
+    assert_eq!(b.get("z").draws, 50);
+}

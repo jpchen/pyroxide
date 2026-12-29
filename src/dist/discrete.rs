@@ -7,7 +7,7 @@
 use rand::{Rng, RngCore};
 use rand_distr::Distribution as _;
 
-use super::{broadcast_len, univariate, Distribution, IntoParam, Param, Support, Value};
+use super::{broadcast_len, pointwise, univariate, Distribution, IntoParam, Param, Support, Value};
 use crate::ad::{sigmoid_f64, softplus_sigmoid_f64, NodeBuilder, Real};
 use crate::special::{ln_binomial, ln_gamma};
 
@@ -112,15 +112,22 @@ fn bernoulli_logits<R: Real>(l: Param<'_, R>, x: Value<'_, R>, n: usize) -> R {
     let mut total = 0.0;
     let mut b = R::begin_node(n + 1);
     let mut g = super::ParamGrad::new(l);
+    let rec = pointwise::recording::<R>();
     for i in 0..n {
         let (li, xi) = (l.get(i), x.get(i));
         if xi != 0.0 && xi != 1.0 {
             total = f64::NEG_INFINITY;
+            if rec {
+                pointwise::push(f64::NEG_INFINITY);
+            }
             continue;
         }
         // log p(x) = x*l - softplus(l); softplus and sigmoid share one exp
         let (sp, sg) = softplus_sigmoid_f64(li);
         total += xi * li - sp;
+        if rec {
+            pointwise::push(xi * li - sp);
+        }
         if R::DIFFERENTIABLE {
             g.add(&mut b, i, xi - sg);
         }
@@ -206,14 +213,21 @@ fn binomial_probs<R: Real>(tc: Param<'_, R>, p: Param<'_, R>, x: Value<'_, R>, n
     let mut total = 0.0;
     let mut b = R::begin_node(n + 1);
     let mut g = super::ParamGrad::new(p);
+    let rec = pointwise::recording::<R>();
     for i in 0..n {
         let (nn, pp, xx) = (tc.get(i), p.get(i), x.get(i));
         if xx < 0.0 || xx > nn {
             total = f64::NEG_INFINITY;
+            if rec {
+                pointwise::push(f64::NEG_INFINITY);
+            }
             continue;
         }
         let lp = ln_binomial(nn, xx) + xx * pp.ln() + (nn - xx) * (-pp).ln_1p();
         total += lp;
+        if rec {
+            pointwise::push(lp);
+        }
         if R::DIFFERENTIABLE {
             g.add(&mut b, i, xx / pp - (nn - xx) / (1.0 - pp));
         }
@@ -226,16 +240,23 @@ fn binomial_logits<R: Real>(tc: Param<'_, R>, l: Param<'_, R>, x: Value<'_, R>, 
     let mut total = 0.0;
     let mut b = R::begin_node(n + 1);
     let mut g = super::ParamGrad::new(l);
+    let rec = pointwise::recording::<R>();
     for i in 0..n {
         let (nn, ll, xx) = (tc.get(i), l.get(i), x.get(i));
         if xx < 0.0 || xx > nn {
             total = f64::NEG_INFINITY;
+            if rec {
+                pointwise::push(f64::NEG_INFINITY);
+            }
             continue;
         }
         // x*l - n*softplus(l) + log C(n, x)
         let (sp, sg) = softplus_sigmoid_f64(ll);
         let lp = ln_binomial(nn, xx) + xx * ll - nn * sp;
         total += lp;
+        if rec {
+            pointwise::push(lp);
+        }
         if R::DIFFERENTIABLE {
             g.add(&mut b, i, xx - nn * sg);
         }
@@ -403,10 +424,14 @@ impl<'a, R: Real> Distribution<R> for Categorical<'a, R> {
         let mut b = R::begin_node(if shared { self.k } else { self.n * self.k });
         // accumulate gradient for a shared parameter vector
         let mut shared_grad = vec![0.0; if shared { self.k } else { 0 }];
+        let rec = pointwise::recording::<R>();
         for i in 0..self.n {
             let xi = x.get(i);
             if xi < 0.0 || xi >= self.k as f64 || xi.fract() != 0.0 {
                 total = f64::NEG_INFINITY;
+                if rec {
+                    pointwise::push(f64::NEG_INFINITY);
+                }
                 continue;
             }
             let xi = xi as usize;
@@ -415,6 +440,9 @@ impl<'a, R: Real> Distribution<R> for Categorical<'a, R> {
                 ProbParam::Probs(_) => {
                     let pj = p.get(r + xi);
                     total += pj.ln();
+                    if rec {
+                        pointwise::push(pj.ln());
+                    }
                     if R::DIFFERENTIABLE {
                         if shared {
                             shared_grad[xi] += 1.0 / pj;
@@ -430,6 +458,9 @@ impl<'a, R: Real> Distribution<R> for Categorical<'a, R> {
                     let s: f64 = (0..self.k).map(|j| (p.get(r + j) - m).exp()).sum();
                     let lse = m + s.ln();
                     total += p.get(r + xi) - lse;
+                    if rec {
+                        pointwise::push(p.get(r + xi) - lse);
+                    }
                     if R::DIFFERENTIABLE {
                         for j in 0..self.k {
                             let d = (if j == xi { 1.0 } else { 0.0 }) - (p.get(r + j) - lse).exp();

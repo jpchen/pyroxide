@@ -39,6 +39,46 @@ pub use discrete::*;
 pub use glm::*;
 pub use multivariate::*;
 
+pub(crate) mod pointwise {
+    //! Capture of per-element log densities.
+    //!
+    //! The families sum their log density over a plate. While a capture is
+    //! active on this thread, their `f64` code paths also push each element's
+    //! (or event's) term here, which is how
+    //! [`log_likelihood`](crate::model::log_likelihood) gets pointwise values
+    //! without a second implementation of every family.
+    use std::cell::{Cell, RefCell};
+
+    use crate::ad::Real;
+
+    thread_local! {
+        static ACTIVE: Cell<bool> = const { Cell::new(false) };
+        static SINK: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// Whether the caller should [`push`] its per-element terms. Always false
+    /// for differentiable scalars, so the check is compiled out of gradients.
+    #[inline]
+    pub(crate) fn recording<R: Real>() -> bool {
+        !R::DIFFERENTIABLE && ACTIVE.with(|a| a.get())
+    }
+
+    /// Record one element's log density.
+    #[inline]
+    pub(crate) fn push(lp: f64) {
+        SINK.with(|s| s.borrow_mut().push(lp));
+    }
+
+    /// Run `f` and return what it recorded.
+    pub(crate) fn capture<T>(f: impl FnOnce() -> T) -> (T, Vec<f64>) {
+        SINK.with(|s| s.borrow_mut().clear());
+        ACTIVE.with(|a| a.set(true));
+        let out = f();
+        ACTIVE.with(|a| a.set(false));
+        (out, SINK.with(|s| std::mem::take(&mut *s.borrow_mut())))
+    }
+}
+
 /// The support of a distribution, used to choose the bijection to
 /// unconstrained space for gradient-based inference.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -590,10 +630,14 @@ pub(crate) fn univariate<R: Real, const K: usize>(
     let mut total = 0.0;
     let mut b = R::begin_node(n + K);
     let mut grads: [ParamGrad<'_, R>; K] = std::array::from_fn(|k| ParamGrad::new(params[k]));
+    let rec = pointwise::recording::<R>();
     for i in 0..n {
         let p: [f64; K] = std::array::from_fn(|k| params[k].get(i));
         let (lp, dp, dx) = f(p, x.get(i));
         total += lp;
+        if rec {
+            pointwise::push(lp);
+        }
         if R::DIFFERENTIABLE {
             for k in 0..K {
                 grads[k].add(&mut b, i, dp[k]);

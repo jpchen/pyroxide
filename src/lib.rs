@@ -88,5 +88,5 @@ pub mod prelude {
         HmcKernel, InitStrategy, MetropolisHastings, ModelPotential, Potential, Samples, AIES, ESS, MAMS,
         MCMC, SVI,
     };
-    pub use crate::model::{Handler, Model, Predictive};
+    pub use crate::model::{log_likelihood, Handler, Model, Predictive};
 }
