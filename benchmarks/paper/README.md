@@ -1,11 +1,9 @@
 # Paper experiments
 
-Comparison of pyroxide with NumPyro and Stan (CmdStan), and with nutpie
-(nuts-rs over the same Stan models) for single fits and calibration:
-`nutpie_bench.py`.
+Comparison of pyroxide with NumPyro and Stan (CmdStan).
 
 ```
-benchmarks/paper/run_paper.sh /path/to/python   # needs numpyro, cmdstanpy + CmdStan, nutpie, bridgestan
+benchmarks/paper/run_paper.sh /path/to/python   # needs numpyro, cmdstanpy + CmdStan
 ```
 
 | experiment | pyroxide | NumPyro | Stan |
