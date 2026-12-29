@@ -27,7 +27,7 @@ end to end in Rust:
 4. **Measurable.** A benchmark harness runs identical models in both libraries.
 
 Explicit non-goals for now: GPUs / XLA, vectorized (`vmap`) chains, variational
-inference, discrete latent enumeration, and a full broadcasting shape system.
+inference, and a full broadcasting shape system.
 The design leaves room for all of these (see §11).
 
 ---
@@ -312,8 +312,8 @@ Latent supports map to `R^d` by standard bijections: `Positive` → `exp`,
 log-Jacobian is added by the handler, so the potential is the density of the
 *unconstrained* variable, as in Stan and NumPyro. Transforms are checked by
 round trip, by comparing log-Jacobians against numerical Jacobian determinants,
-and against numpyro's `CorrCholeskyTransform` / `OrderedTransform` values. Discrete distributions can be observed but not latent (the
-layout discovery panics with a clear message).
+and against numpyro's `CorrCholeskyTransform` / `OrderedTransform` values. Discrete latent sites with finite support live in a separate
+vector of values next to the unconstrained one; see "Discrete latent variables" below.
 
 ### 6.3 Static structure
 
@@ -916,3 +916,31 @@ consumes handlers; particle MCMC (PMMH) then falls out by using the filter's
 log-normalizing-constant estimate as a `Potential::value` inside
 `MetropolisHastings` — another demonstration that `Potential` is the right
 seam.
+
+## Discrete latent variables
+
+A discrete `sample` site with finite support is recorded in
+`SiteLayout::discrete`; its values live in a flat vector beside the
+unconstrained one, and `LogDensity::with_discrete` evaluates the joint at a
+given assignment. Three mechanisms build on that:
+
+* **Sequential enumeration.** `ModelPotential` runs the model once per joint
+  assignment on a single tape and combines the results with one log-sum-exp
+  node, so every kernel sees a smooth density. Each assignment is a separate
+  execution, so a discrete value may drive ordinary control flow (`if z == 1`),
+  which a tracing implementation has to express with masks. Cost is the
+  product of cardinalities (capped at 2^16).
+* **`Handler::marginalize(name, dist, n, |i, k| ...)`.** For `n` conditionally
+  independent discrete variables the user states the independence by giving
+  the per-element likelihood; the cost is `n * K`. This plays the role of
+  numpyro's parallel enumeration in a plate, without a shape system.
+* **`DiscreteHmcGibbs`.** Keeps the discrete values in the chain state,
+  resamples them one element at a time from their full conditionals, then
+  takes an HMC/NUTS transition on the continuous sites. The kernel's potential
+  is shared across chains, so the current chain's assignment is passed through
+  a thread-local set at the start of every step.
+
+Draws of enumerated and marginalized sites are produced during postprocessing
+from their conditional posterior (numpyro's `infer_discrete`), with a generator
+derived from the run's seed. Not covered: elimination along chains (HMMs),
+unbounded supports, MixedHMC, enumeration in guides.

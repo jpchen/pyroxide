@@ -466,7 +466,7 @@ impl<K: Kernel> MCMC<K> {
             if walkers % 2 == 1 {
                 walkers += 1;
             }
-            return self.assemble(self.run_chain(0, master, walkers));
+            return self.assemble(self.run_chain(0, master, walkers), seed);
         }
         let rngs: Vec<ChainRng> = (0..self.num_chains)
             .scan(master, |r, _| {
@@ -486,11 +486,13 @@ impl<K: Kernel> MCMC<K> {
                 .flat_map(|(c, rng)| self.run_chain(c, rng, 1))
                 .collect()
         };
-        self.assemble(outputs)
+        self.assemble(outputs, seed)
     }
 
-    fn assemble(&self, outputs: Vec<ChainOutput>) -> Samples {
+    fn assemble(&self, outputs: Vec<ChainOutput>, seed: u64) -> Samples {
         let p = self.kernel.potential();
+        // generator for potentials whose postprocessing draws discrete sites
+        let mut post_rng = ChainRng::seed_from_u64(seed ^ 0x5DEE_CE66_D1CE_5EED);
         let names = self.kernel.stat_names();
         let draws = if self.collect_warmup {
             self.num_warmup + self.num_samples
@@ -514,7 +516,7 @@ impl<K: Kernel> MCMC<K> {
         for (c, out) in outputs.iter().enumerate() {
             for dr in 0..draws {
                 let z = &out.positions[dr * d..(dr + 1) * d];
-                let values = p.postprocess(z);
+                let values = p.postprocess_rng(z, &mut post_rng);
                 for ((_, arr), (_, v)) in sites.iter_mut().zip(values.iter()) {
                     arr.draw_mut(c, dr).copy_from_slice(v);
                 }

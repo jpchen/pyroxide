@@ -19,7 +19,8 @@ Priority reflects the plan: **P0** this round, **P1** next, **P2** later.
 | `MCLMC` (unadjusted, contrib) | ⬜ | P1 | shares integrator with MAMS; needs energy-variance tuner |
 | random-walk Metropolis (no NumPyro built-in) | ✅ `MetropolisHastings` | | adaptive scale + covariance |
 | `SA` (sample adaptive) | ⬜ | P2 | gradient-free; needs 10^5 warmup, low value vs ESS/AIES |
-| `HMCGibbs` / `DiscreteHMCGibbs` | ⬜ | P1 | needs discrete latent sites + Gibbs conditionals |
+| `DiscreteHMCGibbs` | ✅ `DiscreteHmcGibbs` | | Gibbs and modified Gibbs within NUTS/HMC; finite supports |
+| `HMCGibbs` (user-supplied conditionals) | ⬜ | P2 | |
 | `MixedHMC` | ⬜ | P2 | discrete + continuous |
 | `HMCECS` (energy-conserving subsampling) | ⬜ | P2 | needs subsample plates + control variates |
 | chain methods | 🟡 | | `parallel` (rayon) and `sequential`; no `vectorized` (see SIMD scalar idea in DESIGN §11) |
@@ -61,7 +62,7 @@ for how it maps onto pyroxide's handler model without coroutines.
 | continuous univariate | Normal, LogNormal, HalfNormal, Cauchy, HalfCauchy, StudentT, Uniform, Exponential, Gamma, InverseGamma, Beta, Pareto, Laplace | ✅ | |
 | | Chi2, Gumbel, Logistic, LogUniform, Weibull, Kumaraswamy, AsymmetricLaplace, SoftLaplace, Gompertz, BetaProportion, Dagum, Levy | ⬜ | P1 (each ~40 lines with the `univariate` helper) |
 | truncated / censored | LeftTruncated, RightTruncated, TwoSidedTruncated, TruncatedNormal, TruncatedCauchy, Censored | ⬜ | P1 |
-| discrete | Bernoulli, Binomial, Poisson, Categorical | ✅ (observe only) | |
+| discrete | Bernoulli, Binomial, Poisson, Categorical | ✅ | latent when the support is finite |
 | | Geometric, NegativeBinomial, DiscreteUniform, Multinomial, OrderedLogistic, BetaBinomial, DirichletMultinomial, GammaPoisson | ⬜ | P1 |
 | fused GLM likelihoods | `BernoulliLogitGlm`, `PoissonLogGlm`, `NormalIdGlm` (one tape node per regression; cf. Stan `*_glm`, no NumPyro equivalent needed under XLA) | ✅ (observe only) | |
 | zero-inflated / hurdle | ZeroInflatedPoisson, ZeroInflated*, Hurdle* | ⬜ | P1 |
@@ -105,7 +106,7 @@ for how it maps onto pyroxide's handler model without coroutines.
 | `block`, `reparam`, `lift`, `do`, `collapse`, `infer_config` | ⬜ | P2 | reparam is a modeling idiom here (write the non-centered form) |
 | `render_model` | ⬜ | P2 | graphviz from a `Trace` |
 | `format_shapes` | ⬜ | P2 | |
-| discrete enumeration (funsor) | ✖ | | |
+| discrete enumeration | 🟡 | | sequential enumeration in `ModelPotential`; plate-local `Handler::marginalize`; `infer_discrete`-style draws in postprocessing. No chain-structured elimination |
 
 ## Diagnostics
 

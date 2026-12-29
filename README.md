@@ -135,8 +135,10 @@ cross-validation, cold start, and an ODE model) and writes JSON records to
 ## Status
 
 Seven MCMC kernels, SVI with autoguides and minibatching, 25 distributions, the
-model layer and predictive simulation are implemented and tested. Not yet:
-discrete latent enumeration, a broadcasting shape system, GPU. See
+model layer and predictive simulation are implemented and tested. Discrete
+latent variables are supported by exact enumeration (`ModelPotential`,
+`Handler::marginalize`) and by Gibbs within NUTS (`DiscreteHmcGibbs`). Not yet:
+a broadcasting shape system, GPU. See
 `docs/PARITY.md` for the feature-by-feature status against NumPyro and the
 roadmap in `docs/DESIGN.md`.
 

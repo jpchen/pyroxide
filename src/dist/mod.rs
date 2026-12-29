@@ -74,8 +74,8 @@ pub enum Support {
 }
 
 impl Support {
-    /// True for discrete supports, which cannot be latent in gradient-based
-    /// kernels.
+    /// True for discrete supports. Latent sites with such a support are
+    /// enumerated or Gibbs-sampled rather than transformed.
     pub fn is_discrete(&self) -> bool {
         matches!(
             self,

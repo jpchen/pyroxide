@@ -1,5 +1,8 @@
-//! Discrete distributions. These can be observed (and sampled from), but not
-//! used as latent sites in gradient-based kernels.
+//! Discrete distributions. As latent sites they are summed out or sampled by
+//! Gibbs updates (finite supports only); see
+//! [`ModelPotential`](crate::infer::ModelPotential),
+//! [`Handler::marginalize`](crate::model::Handler::marginalize) and
+//! [`DiscreteHmcGibbs`](crate::infer::DiscreteHmcGibbs).
 
 use rand::{Rng, RngCore};
 use rand_distr::Distribution as _;

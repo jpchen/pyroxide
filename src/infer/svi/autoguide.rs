@@ -27,7 +27,7 @@ impl AutoDelta {
     /// the unconstrained origin (e.g. `1` for a positive site).
     pub fn new<M: Model>(model: &M) -> Self {
         AutoDelta {
-            layout: SiteLayout::discover(model),
+            layout: continuous_layout(model),
         }
     }
 }
@@ -60,7 +60,7 @@ impl AutoDiagonalNormal {
     /// unconstrained origin and scales at `init_scale`.
     pub fn new<M: Model>(model: &M) -> Self {
         AutoDiagonalNormal {
-            layout: SiteLayout::discover(model),
+            layout: continuous_layout(model),
             init_scale: 0.1,
         }
     }
@@ -104,7 +104,7 @@ impl AutoMultivariateNormal {
     /// origin and a diagonal initial covariance `init_scale^2 * I`.
     pub fn new<M: Model>(model: &M) -> Self {
         AutoMultivariateNormal {
-            layout: SiteLayout::discover(model),
+            layout: continuous_layout(model),
             init_scale: 0.1,
         }
     }
@@ -143,4 +143,14 @@ impl Model for AutoMultivariateNormal {
             h.sample_given(&s.name, x, lq);
         }
     }
+}
+
+/// Autoguides cover continuous sites only.
+fn continuous_layout<M: Model>(model: &M) -> SiteLayout {
+    let layout = SiteLayout::discover(model);
+    assert!(
+        layout.discrete_dim == 0,
+        "autoguides do not support discrete latent sites; sum them out with Handler::marginalize"
+    );
+    layout
 }

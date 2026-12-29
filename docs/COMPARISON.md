@@ -96,9 +96,10 @@ cost for models that lean on batch/event semantics.
 | AIES / ESS (ensemble) | ✅ | ✅ | ✖ | ✖ |
 | Random-walk Metropolis | ✅ | ✖ | ✖ | ✖ |
 | Sample-adaptive (SA) | ⬜ | ✅ | ✖ | ✖ |
-| HMC-within-Gibbs, discrete Gibbs, MixedHMC | ⬜ | ✅ | 🟡 | ✖ |
+| Discrete Gibbs within HMC/NUTS | ✅ `DiscreteHmcGibbs` | ✅ | 🟡 | ✖ |
+| HMC-within-Gibbs (user conditionals), MixedHMC | ⬜ | ✅ | 🟡 | ✖ |
 | HMCECS (subsampling MCMC) | ⬜ | ✅ | ✖ | ✖ |
-| Discrete latent enumeration | ✖ out of scope | ✅ (funsor) | ✅ (funsor) | 🟡 marginalize by hand |
+| Discrete latent enumeration | 🟡 sequential (global sites) and plate-local (`marginalize`); no chain-structured elimination | ✅ (funsor) | ✅ (funsor) | 🟡 marginalize by hand |
 | Parallel chains | ✅ rayon threads | ✅ `pmap`/`vectorized` | ✅ multiprocessing | ✅ processes/threads |
 | Vectorized chains (one kernel, many chains in lockstep) | ⬜ | ✅ | ✖ | ✖ |
 
@@ -249,8 +250,10 @@ Beyond the per-row gaps above, the load-bearing omissions:
 1. **No broadcasting / shape algebra.** Models are written over flat vectors.
    Anything that leans on `batch_shape`/`event_shape` has to be rewritten.
 2. **No GPU.** Explicitly out of scope (DESIGN §12).
-3. **No discrete latent variables.** Continuous latents only; discrete sites are
-   observe-only. No enumeration, no HMCGibbs, no MixedHMC.
+3. **Discrete latent variables are limited to finite supports.** They are summed
+   out by sequential enumeration or `marginalize`, or sampled by
+   `DiscreteHmcGibbs`. There is no variable elimination along chains (HMMs need a
+   hand-written forward algorithm), no MixedHMC, and no enumeration in SVI guides.
 4. **25 distributions,** against ~100 in NumPyro and Pyro.
 5. **No ArviZ / serialization.** Draws live in a `Samples` struct; getting them
    into the standard diagnostic ecosystem means writing the bridge yourself.

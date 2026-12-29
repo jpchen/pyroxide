@@ -98,6 +98,112 @@ pub trait Handler<R: Real> {
     fn draw<D: Distribution<R>>(&mut self, _dist: D) -> Vec<R> {
         panic!("this handler cannot draw random values")
     }
+
+    /// Declare `n` conditionally independent discrete latent variables
+    /// `z_i ~ dist` and sum them out of the joint density.
+    ///
+    /// `dist` is the prior of one element (length 1, finite support) and
+    /// `log_lik(i, k)` returns the log density of everything that depends on
+    /// `z_i` when `z_i = k`. The site contributes
+    /// `sum_i log sum_k p(z_i = k) exp(log_lik(i, k))` to the log joint, at a
+    /// cost of `n * K` evaluations, so gradient-based inference sees only
+    /// continuous parameters. Posterior draws of `z` are recovered when
+    /// samples are postprocessed, so the site appears in
+    /// [`Samples`](crate::infer::Samples) like any other.
+    ///
+    /// This is the counterpart of numpyro's enumeration inside a plate. Use a
+    /// plain discrete [`sample`](Self::sample) site when the variable is
+    /// global or changes the model's control flow.
+    ///
+    /// ```
+    /// use pyroxide::prelude::*;
+    ///
+    /// struct Mixture { y: Vec<f64> }
+    ///
+    /// impl Model for Mixture {
+    ///     fn run<R: Real, H: Handler<R>>(&self, h: &mut H) {
+    ///         let w = h.sample_vec("w", Dirichlet::new(&[1.0, 1.0][..]));
+    ///         let mu = h.sample_vec("mu", Ordered::new(Normal::new(0.0, 5.0).expand(2), 2));
+    ///         h.marginalize("z", Categorical::new(&w), self.y.len(), |i, k| {
+    ///             Normal::new(mu[k], 1.0).log_prob_data(&self.y[i..i + 1])
+    ///         });
+    ///     }
+    /// }
+    /// ```
+    fn marginalize<D: Distribution<R>, F: FnMut(usize, usize) -> R>(
+        &mut self,
+        name: &str,
+        dist: D,
+        n: usize,
+        log_lik: F,
+    ) {
+        let total = marginal_log_lik(name, &dist, n, log_lik);
+        self.factor(name, total);
+    }
+}
+
+/// The values `lo..lo + k` a discrete site with this support can take.
+/// Panics if the support is unbounded or not discrete.
+pub(crate) fn enumerable_support(name: &str, support: Support) -> (i64, usize) {
+    match support {
+        Support::Boolean => (0, 2),
+        Support::IntegerInterval(lo, hi) => (lo, (hi - lo + 1) as usize),
+        Support::NonNegativeInteger => panic!(
+            "latent site '{name}' has unbounded discrete support and cannot be enumerated; \
+             truncate it or marginalize it by hand"
+        ),
+        _ => panic!("site '{name}' is not discrete"),
+    }
+}
+
+/// Prior log-probabilities of each value of a one-element discrete distribution.
+fn enum_prior<R: Real, D: Distribution<R>>(name: &str, dist: &D) -> (usize, Vec<R>) {
+    assert_eq!(
+        dist.len(),
+        1,
+        "marginalize site '{name}': the distribution describes one element (do not expand it)"
+    );
+    let (lo, k) = enumerable_support(name, dist.support());
+    assert!(lo >= 0, "marginalize site '{name}': support must be non-negative");
+    let prior = (0..k)
+        .map(|j| dist.log_prob_data(&[(lo as usize + j) as f64]))
+        .collect();
+    (lo as usize, prior)
+}
+
+/// `sum_i log sum_k p(k) exp(log_lik(i, k))`: the marginal log-likelihood of
+/// `n` conditionally independent discrete variables (see [`Handler::marginalize`]).
+pub fn marginal_log_lik<R: Real, D: Distribution<R>, F: FnMut(usize, usize) -> R>(
+    name: &str,
+    dist: &D,
+    n: usize,
+    mut log_lik: F,
+) -> R {
+    let (lo, prior) = enum_prior(name, dist);
+    let mut terms = Vec::with_capacity(prior.len());
+    let mut total = R::zero();
+    for i in 0..n {
+        terms.clear();
+        for (j, p) in prior.iter().enumerate() {
+            terms.push(*p + log_lik(i, lo + j));
+        }
+        total += crate::ad::logsumexp(&terms);
+    }
+    total
+}
+
+/// Draw an index from unnormalized log-weights.
+pub fn sample_log_weights(log_w: &[f64], rng: &mut dyn RngCore) -> usize {
+    let m = log_w.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let total: f64 = log_w.iter().map(|l| (l - m).exp()).sum();
+    let mut u = rand::Rng::random::<f64>(rng) * total;
+    for (j, l) in log_w.iter().enumerate() {
+        u -= (l - m).exp();
+        if u <= 0.0 {
+            return j;
+        }
+    }
+    log_w.len() - 1
 }
 
 /// Static description of one learnable parameter (see [`Handler::param`]).
@@ -189,6 +295,21 @@ pub struct SiteInfo {
     pub offset: usize,
 }
 
+/// Static description of one discrete latent site.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DiscreteSiteInfo {
+    /// Site name, unique within the model.
+    pub name: String,
+    /// Number of elements.
+    pub len: usize,
+    /// Smallest value an element can take.
+    pub lo: i64,
+    /// Number of values an element can take (`lo..lo + cardinality`).
+    pub cardinality: usize,
+    /// Offset into the flat vector of discrete values.
+    pub offset: usize,
+}
+
 /// The layout of a model's latent sites in the flat unconstrained vector.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SiteLayout {
@@ -200,6 +321,13 @@ pub struct SiteLayout {
     pub dim: usize,
     /// Learnable parameters declared with [`Handler::param`] (guides).
     pub params: ParamLayout,
+    /// Discrete latent sites, in program order. Their values live in a
+    /// separate flat vector of length [`discrete_dim`](Self::discrete_dim).
+    pub discrete: Vec<DiscreteSiteInfo>,
+    /// Total number of discrete latent elements.
+    pub discrete_dim: usize,
+    /// Whether the model has [`Handler::marginalize`] sites.
+    pub has_marginalized: bool,
 }
 
 impl SiteLayout {
@@ -213,7 +341,37 @@ impl SiteLayout {
             deterministic: h.deterministic,
             dim: h.dim,
             params: h.params,
+            discrete: h.discrete,
+            discrete_dim: h.discrete_dim,
+            has_marginalized: h.has_marginalized,
         }
+    }
+
+    /// Number of joint assignments of the discrete latent sites (1 if there
+    /// are none); `None` on overflow.
+    pub fn num_assignments(&self) -> Option<usize> {
+        self.discrete.iter().try_fold(1usize, |acc, s| {
+            (0..s.len).try_fold(acc, |a, _| a.checked_mul(s.cardinality))
+        })
+    }
+
+    /// Write joint assignment number `idx` (mixed radix, first element fastest)
+    /// into `out`, which has length `discrete_dim`.
+    pub fn assignment(&self, mut idx: usize, out: &mut [f64]) {
+        for s in &self.discrete {
+            for o in &mut out[s.offset..s.offset + s.len] {
+                *o = (s.lo + (idx % s.cardinality) as i64) as f64;
+                idx /= s.cardinality;
+            }
+        }
+    }
+
+    /// Cardinality and lowest value of every discrete element, flattened.
+    pub fn discrete_elements(&self) -> Vec<(i64, usize)> {
+        self.discrete
+            .iter()
+            .flat_map(|s| std::iter::repeat_n((s.lo, s.cardinality), s.len))
+            .collect()
     }
 
     /// Look up a latent site by name.
@@ -266,6 +424,10 @@ struct LayoutDiscovery {
     deterministic: Vec<String>,
     dim: usize,
     params: ParamLayout,
+    discrete: Vec<DiscreteSiteInfo>,
+    discrete_dim: usize,
+    has_marginalized: bool,
+    names: Vec<String>,
 }
 
 impl Handler<f64> for LayoutDiscovery {
@@ -274,12 +436,24 @@ impl Handler<f64> for LayoutDiscovery {
             !self.sites.iter().any(|s| s.name == name),
             "duplicate sample site '{name}'"
         );
-        let support = dist.support();
         assert!(
-            !support.is_discrete(),
-            "latent site '{name}' is discrete; gradient-based kernels need continuous latents (observe it or marginalize)"
+            !self.discrete.iter().any(|s| s.name == name) && !self.names.iter().any(|n| n == name),
+            "duplicate sample site '{name}'"
         );
+        let support = dist.support();
         let len = dist.len();
+        if support.is_discrete() {
+            let (lo, cardinality) = enumerable_support(name, support);
+            self.discrete.push(DiscreteSiteInfo {
+                name: name.to_string(),
+                len,
+                lo,
+                cardinality,
+                offset: self.discrete_dim,
+            });
+            self.discrete_dim += len;
+            return vec![lo as f64; len];
+        }
         let event_len = dist.event_len();
         let ulen = transform::unconstrained_len(support, len, event_len);
         let zeros = vec![0.0; ulen];
@@ -308,6 +482,23 @@ impl Handler<f64> for LayoutDiscovery {
     fn factor(&mut self, _name: &str, _log_factor: f64) {}
     fn deterministic(&mut self, name: &str, _value: &[f64]) {
         self.deterministic.push(name.to_string());
+    }
+    fn marginalize<D: Distribution<f64>, F: FnMut(usize, usize) -> f64>(
+        &mut self,
+        name: &str,
+        dist: D,
+        _n: usize,
+        _log_lik: F,
+    ) {
+        assert!(
+            !self.sites.iter().any(|s| s.name == name)
+                && !self.discrete.iter().any(|s| s.name == name)
+                && !self.names.iter().any(|n| n == name),
+            "duplicate sample site '{name}'"
+        );
+        enum_prior(name, &dist);
+        self.names.push(name.to_string());
+        self.has_marginalized = true;
     }
     fn param(&mut self, name: &str, init: &[f64], support: Support) -> Vec<f64> {
         assert!(self.params.param(name).is_none(), "duplicate param site '{name}'");
@@ -358,6 +549,8 @@ pub struct LogDensity<'a, R: Real> {
     z: &'a [R],
     layout: &'a SiteLayout,
     site_idx: usize,
+    discrete: &'a [f64],
+    discrete_idx: usize,
     /// Accumulated log joint density.
     pub log_prob: R,
     scratch: Vec<R>,
@@ -373,11 +566,33 @@ impl<'a, R: Real> LogDensity<'a, R> {
             z,
             layout,
             site_idx: 0,
+            discrete: &[],
+            discrete_idx: 0,
             log_prob: R::zero(),
             scratch: Vec::new(),
             scale: 1.0,
             scale_stack: Vec::new(),
         }
+    }
+
+    /// Fix the discrete latent sites at `values` (length
+    /// `layout.discrete_dim`, in layout order).
+    pub fn with_discrete(mut self, values: &'a [f64]) -> Self {
+        assert_eq!(
+            values.len(),
+            self.layout.discrete_dim,
+            "discrete value vector has wrong length"
+        );
+        self.discrete = values;
+        self
+    }
+
+    /// Evaluate the log joint density of `model` at `z` with the discrete
+    /// latent sites fixed at `discrete`.
+    pub fn eval_with<M: Model>(model: &M, z: &'a [R], discrete: &'a [f64], layout: &'a SiteLayout) -> R {
+        let mut h = LogDensity::new(z, layout).with_discrete(discrete);
+        model.run(&mut h);
+        h.log_prob
     }
 
     /// Evaluate the log joint density of `model` at `z`.
@@ -391,6 +606,24 @@ impl<'a, R: Real> LogDensity<'a, R> {
 impl<'a, R: Real> Handler<R> for LogDensity<'a, R> {
     #[inline]
     fn sample_vec<D: Distribution<R>>(&mut self, name: &str, dist: D) -> Vec<R> {
+        if dist.support().is_discrete() {
+            let info = &self.layout.discrete[self.discrete_idx];
+            debug_assert_eq!(info.name, name, "site order changed between model executions");
+            assert_eq!(
+                self.discrete.len(),
+                self.layout.discrete_dim,
+                "model has discrete latent sites but no values were supplied for them"
+            );
+            self.discrete_idx += 1;
+            let v = &self.discrete[info.offset..info.offset + info.len];
+            let term = dist.log_prob_data(v);
+            self.log_prob += if self.scale == 1.0 {
+                term
+            } else {
+                term * self.scale
+            };
+            return v.iter().map(|x| R::constant(*x)).collect();
+        }
         let info = &self.layout.sites[self.site_idx];
         debug_assert_eq!(info.name, name, "site order changed between model executions");
         debug_assert_eq!(
@@ -745,6 +978,38 @@ impl<'a> Handler<f64> for Tracer<'a> {
     fn draw<D: Distribution<f64>>(&mut self, dist: D) -> Vec<f64> {
         dist.sample_vec(self.rng)
     }
+    /// Draws `z` from its prior (or replays it) and records it as a latent
+    /// site whose log density includes `log_lik(i, z_i)`. Data that the
+    /// closure conditions on are not resampled in predictive mode.
+    fn marginalize<D: Distribution<f64>, F: FnMut(usize, usize) -> f64>(
+        &mut self,
+        name: &str,
+        dist: D,
+        n: usize,
+        mut log_lik: F,
+    ) {
+        let (lo, prior) = enum_prior(name, &dist);
+        let value: Vec<f64> = match self.values.and_then(|v| v.get(name)) {
+            Some(v) => {
+                assert_eq!(v.len(), n, "replayed value for '{name}' has wrong length");
+                v.clone()
+            }
+            None => (0..n).map(|_| dist.sample_vec(self.rng)[0]).collect(),
+        };
+        let mut log_prob = 0.0;
+        for (i, v) in value.iter().enumerate() {
+            let k = *v as usize;
+            log_prob += prior[k - lo] + log_lik(i, k);
+        }
+        self.trace.sites.push(TraceSite {
+            name: name.to_string(),
+            kind: SiteKind::Latent,
+            value,
+            log_prob: log_prob * self.scale,
+            support: Some(dist.support()),
+            event_len: 1,
+        });
+    }
 }
 
 /// Runs the model forward with `f64` from an unconstrained vector, recording
@@ -754,6 +1019,9 @@ pub struct Postprocess<'a> {
     z: &'a [f64],
     layout: &'a SiteLayout,
     site_idx: usize,
+    discrete: &'a [f64],
+    discrete_idx: usize,
+    rng: Option<&'a mut dyn RngCore>,
     /// `(name, value)` for latent (constrained) and deterministic sites.
     pub values: Vec<(String, Vec<f64>)>,
 }
@@ -765,8 +1033,37 @@ impl<'a> Postprocess<'a> {
             z,
             layout,
             site_idx: 0,
+            discrete: &[],
+            discrete_idx: 0,
+            rng: None,
             values: Vec::with_capacity(layout.sites.len() + layout.deterministic.len()),
         }
+    }
+
+    /// Values of the discrete latent sites (length `layout.discrete_dim`).
+    pub fn with_discrete(mut self, values: &'a [f64]) -> Self {
+        assert_eq!(values.len(), self.layout.discrete_dim);
+        self.discrete = values;
+        self
+    }
+
+    /// Random number generator used to draw [`Handler::marginalize`] sites
+    /// from their conditional posterior.
+    pub fn with_rng(mut self, rng: &'a mut dyn RngCore) -> Self {
+        self.rng = Some(rng);
+        self
+    }
+
+    /// Run `model` at `z` with discrete latent sites at `discrete`.
+    pub fn run_with<M: Model>(
+        model: &M,
+        z: &'a [f64],
+        discrete: &'a [f64],
+        layout: &'a SiteLayout,
+    ) -> Vec<(String, Vec<f64>)> {
+        let mut h = Postprocess::new(z, layout).with_discrete(discrete);
+        model.run(&mut h);
+        h.values
     }
 
     /// Run `model` at `z` and return named latent (constrained) and deterministic values.
@@ -778,7 +1075,20 @@ impl<'a> Postprocess<'a> {
 }
 
 impl<'a> Handler<f64> for Postprocess<'a> {
-    fn sample_vec<D: Distribution<f64>>(&mut self, name: &str, _dist: D) -> Vec<f64> {
+    fn sample_vec<D: Distribution<f64>>(&mut self, name: &str, dist: D) -> Vec<f64> {
+        if dist.support().is_discrete() {
+            let info = &self.layout.discrete[self.discrete_idx];
+            debug_assert_eq!(info.name, name);
+            assert_eq!(
+                self.discrete.len(),
+                self.layout.discrete_dim,
+                "model has discrete latent sites but no values were supplied for them"
+            );
+            self.discrete_idx += 1;
+            let v = self.discrete[info.offset..info.offset + info.len].to_vec();
+            self.values.push((name.to_string(), v.clone()));
+            return v;
+        }
         let info = &self.layout.sites[self.site_idx];
         debug_assert_eq!(info.name, name);
         self.site_idx += 1;
@@ -800,6 +1110,31 @@ impl<'a> Handler<f64> for Postprocess<'a> {
         let v = self.z[info.offset..info.offset + info.unconstrained_len].to_vec();
         self.values.push((name.to_string(), v.clone()));
         v
+    }
+    /// Draws each `z_i` from its conditional posterior given the continuous
+    /// state (numpyro's `infer_discrete`).
+    fn marginalize<D: Distribution<f64>, F: FnMut(usize, usize) -> f64>(
+        &mut self,
+        name: &str,
+        dist: D,
+        n: usize,
+        mut log_lik: F,
+    ) {
+        let (lo, prior) = enum_prior(name, &dist);
+        let rng = self
+            .rng
+            .as_deref_mut()
+            .expect("postprocessing a model with marginalize sites needs a random number generator");
+        let mut w = vec![0.0; prior.len()];
+        let value = (0..n)
+            .map(|i| {
+                for (j, (w, p)) in w.iter_mut().zip(&prior).enumerate() {
+                    *w = p + log_lik(i, lo + j);
+                }
+                (lo + sample_log_weights(&w, rng)) as f64
+            })
+            .collect();
+        self.values.push((name.to_string(), value));
     }
 }
 

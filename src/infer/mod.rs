@@ -6,6 +6,7 @@
 //! * [`MetropolisHastings`] – adaptive random-walk Metropolis–Hastings.
 //! * [`BarkerMH`] – gradient-based Barker proposal (robust, low/moderate dimension).
 //! * [`AIES`], [`ESS`] – gradient-free ensemble samplers (affine-invariant / slice).
+//! * [`DiscreteHmcGibbs`] – Gibbs updates for discrete sites within HMC/NUTS.
 //! * [`MAMS`] – Metropolis-adjusted microcanonical (isokinetic Langevin) sampler.
 //! * [`MCMC`] – warmup + sampling over parallel chains, returning [`Samples`].
 //! * [`svi`] – stochastic variational inference: [`SVI`], autoguides, optimizers.
@@ -13,6 +14,7 @@
 pub mod adapt;
 pub mod barker;
 pub mod ensemble;
+pub mod gibbs;
 pub mod hmc;
 pub mod mams;
 pub mod mcmc;
@@ -23,6 +25,7 @@ pub mod svi;
 pub use adapt::{AdaptConfig, MassMatrix, WarmupAdapter};
 pub use barker::{BarkerMH, BarkerState};
 pub use ensemble::{AiesMove, EnsembleState, AIES, ESS};
+pub use gibbs::{ConditionedPotential, DiscreteGibbsState, DiscreteHmcGibbs};
 pub use hmc::{Algo, HmcConfig, HmcKernel, HmcState};
 pub use mams::{MamsState, MAMS};
 pub use mcmc::{Array, ChainRng, InitStrategy, Kernel, Samples, MCMC};

@@ -7,8 +7,25 @@
 
 use std::collections::HashMap;
 
+use rand::{RngCore, SeedableRng};
+
 use crate::ad::{self, Var};
-use crate::model::{LogDensity, Model, Postprocess, SiteLayout};
+use crate::model::{sample_log_weights, LogDensity, Model, Postprocess, SiteLayout};
+
+/// Largest number of joint discrete assignments [`ModelPotential`] will sum over.
+pub const MAX_ENUMERATION: usize = 1 << 16;
+
+/// A generator seeded from the bits of `z`, for postprocessing without a
+/// caller-supplied generator.
+pub(crate) fn rng_from_state(z: &[f64]) -> rand_xoshiro::Xoshiro256PlusPlus {
+    let mut h = 0x9E37_79B9_7F4A_7C15u64;
+    for v in z {
+        h = (h ^ v.to_bits())
+            .wrapping_mul(0x0000_0100_0000_01B3)
+            .rotate_left(23);
+    }
+    rand_xoshiro::Xoshiro256PlusPlus::seed_from_u64(h)
+}
 
 /// A differentiable potential energy `U(z) = -log p(z)` on unconstrained space.
 pub trait Potential: Send + Sync {
@@ -25,6 +42,13 @@ pub trait Potential: Send + Sync {
     /// exposes the raw vector under the single name `"z"`.
     fn postprocess(&self, z: &[f64]) -> Vec<(String, Vec<f64>)> {
         vec![("z".to_string(), z.to_vec())]
+    }
+
+    /// Like [`postprocess`](Self::postprocess), with a random number
+    /// generator for potentials whose postprocessing is stochastic (models
+    /// with marginalized discrete sites, whose values are drawn here).
+    fn postprocess_rng(&self, z: &[f64], _rng: &mut dyn RngCore) -> Vec<(String, Vec<f64>)> {
+        self.postprocess(z)
     }
 
     /// Map named constrained values to an unconstrained vector, using
@@ -51,6 +75,9 @@ impl<P: Potential + ?Sized> Potential for &P {
     fn postprocess(&self, z: &[f64]) -> Vec<(String, Vec<f64>)> {
         (**self).postprocess(z)
     }
+    fn postprocess_rng(&self, z: &[f64], rng: &mut dyn RngCore) -> Vec<(String, Vec<f64>)> {
+        (**self).postprocess_rng(z, rng)
+    }
     fn unconstrain(&self, values: &HashMap<String, Vec<f64>>, default: &[f64]) -> Vec<f64> {
         (**self).unconstrain(values, default)
     }
@@ -69,6 +96,9 @@ impl<P: Potential + ?Sized> Potential for std::sync::Arc<P> {
     fn postprocess(&self, z: &[f64]) -> Vec<(String, Vec<f64>)> {
         (**self).postprocess(z)
     }
+    fn postprocess_rng(&self, z: &[f64], rng: &mut dyn RngCore) -> Vec<(String, Vec<f64>)> {
+        (**self).postprocess_rng(z, rng)
+    }
     fn unconstrain(&self, values: &HashMap<String, Vec<f64>>, default: &[f64]) -> Vec<f64> {
         (**self).unconstrain(values, default)
     }
@@ -77,23 +107,61 @@ impl<P: Potential + ?Sized> Potential for std::sync::Arc<P> {
 /// The potential energy of a [`Model`]: minus its log joint density in
 /// unconstrained space (including the log-Jacobian of the constraining
 /// transforms).
+///
+/// Discrete latent sites are summed out exactly: the model is run once per
+/// joint assignment of their values and the results are combined with a
+/// log-sum-exp, so any kernel sees a density over the continuous sites only
+/// (numpyro's sequential enumeration). Because every assignment is a separate
+/// execution, discrete values may drive the model's control flow. The cost is
+/// the product of the sites' cardinalities, capped at [`MAX_ENUMERATION`];
+/// for many conditionally independent discrete variables use
+/// [`Handler::marginalize`](crate::model::Handler::marginalize), and for many
+/// dependent ones [`DiscreteHmcGibbs`](crate::infer::DiscreteHmcGibbs).
+/// Posterior draws of the discrete sites are produced during postprocessing.
 pub struct ModelPotential<'m, M: Model> {
     /// The model whose log joint density this potential negates.
     pub model: &'m M,
     /// Unconstrained layout of the model's latent sites.
     pub layout: SiteLayout,
+    assignments: usize,
 }
 
 impl<'m, M: Model> ModelPotential<'m, M> {
     /// Build a potential for `model`, discovering its site layout.
     pub fn new(model: &'m M) -> Self {
         let layout = SiteLayout::discover(model);
-        ModelPotential { model, layout }
+        let assignments = match layout.num_assignments() {
+            Some(n) if n <= MAX_ENUMERATION => n,
+            _ => panic!(
+                "the discrete latent sites of this model have more than {MAX_ENUMERATION} joint assignments; \
+                 use Handler::marginalize for conditionally independent variables or the DiscreteHmcGibbs kernel"
+            ),
+        };
+        ModelPotential {
+            model,
+            layout,
+            assignments,
+        }
     }
 
-    /// Log joint density (with Jacobian) at unconstrained `z`.
+    /// Log joint density (with Jacobian) at unconstrained `z`, with discrete
+    /// latent sites summed out.
     pub fn log_density(&self, z: &[f64]) -> f64 {
-        LogDensity::eval(self.model, z, &self.layout)
+        if self.layout.discrete_dim == 0 {
+            return LogDensity::eval(self.model, z, &self.layout);
+        }
+        ad::logsumexp(&self.assignment_log_densities(z))
+    }
+
+    /// Log joint density of every discrete assignment at `z`.
+    fn assignment_log_densities<R: crate::ad::Real>(&self, z: &[R]) -> Vec<R> {
+        let mut d = vec![0.0; self.layout.discrete_dim];
+        (0..self.assignments)
+            .map(|a| {
+                self.layout.assignment(a, &mut d);
+                LogDensity::eval_with(self.model, z, &d, &self.layout)
+            })
+            .collect()
     }
 }
 
@@ -109,7 +177,11 @@ impl<'m, M: Model> Potential for ModelPotential<'m, M> {
     fn value_and_grad(&self, z: &[f64], grad: &mut [f64]) -> f64 {
         ad::reset();
         let zv = Var::leaves(z);
-        let lp = LogDensity::eval(self.model, &zv, &self.layout);
+        let lp = if self.layout.discrete_dim == 0 {
+            LogDensity::eval(self.model, &zv, &self.layout)
+        } else {
+            ad::logsumexp(&self.assignment_log_densities(&zv))
+        };
         ad::gradient_into(lp, &zv, grad);
         for g in grad.iter_mut() {
             *g = -*g;
@@ -117,8 +189,25 @@ impl<'m, M: Model> Potential for ModelPotential<'m, M> {
         -lp.value()
     }
 
+    /// For models with discrete or marginalized sites the discrete values are
+    /// drawn with a generator seeded from `z`, so the result is a
+    /// deterministic function of the state.
     fn postprocess(&self, z: &[f64]) -> Vec<(String, Vec<f64>)> {
-        Postprocess::run(self.model, z, &self.layout)
+        if self.layout.discrete_dim == 0 && !self.layout.has_marginalized {
+            return Postprocess::run(self.model, z, &self.layout);
+        }
+        self.postprocess_rng(z, &mut rng_from_state(z))
+    }
+
+    fn postprocess_rng(&self, z: &[f64], rng: &mut dyn RngCore) -> Vec<(String, Vec<f64>)> {
+        let mut d = vec![0.0; self.layout.discrete_dim];
+        if self.layout.discrete_dim > 0 {
+            let a = sample_log_weights(&self.assignment_log_densities(z), rng);
+            self.layout.assignment(a, &mut d);
+        }
+        let mut h = Postprocess::new(z, &self.layout).with_discrete(&d).with_rng(rng);
+        self.model.run(&mut h);
+        h.values
     }
 
     fn unconstrain(&self, values: &HashMap<String, Vec<f64>>, default: &[f64]) -> Vec<f64> {

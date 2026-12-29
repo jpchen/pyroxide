@@ -84,8 +84,9 @@ pub mod prelude {
     pub use crate::dist::*;
     pub use crate::infer::svi::subsample;
     pub use crate::infer::{
-        Adam, AutoDelta, AutoDiagonalNormal, AutoMultivariateNormal, BarkerMH, FnPotential, HmcKernel,
-        InitStrategy, MetropolisHastings, ModelPotential, Potential, Samples, AIES, ESS, MAMS, MCMC, SVI,
+        Adam, AutoDelta, AutoDiagonalNormal, AutoMultivariateNormal, BarkerMH, DiscreteHmcGibbs, FnPotential,
+        HmcKernel, InitStrategy, MetropolisHastings, ModelPotential, Potential, Samples, AIES, ESS, MAMS,
+        MCMC, SVI,
     };
     pub use crate::model::{Handler, Model, Predictive};
 }
