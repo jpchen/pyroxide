@@ -279,3 +279,143 @@ fn var_and_f64_agree_under_enumeration() {
     let b = LogDensity::eval_with(&m, &[0.2], &[1.0], &layout);
     assert_close(a, b, 1e-12, "Var vs f64");
 }
+
+// ------------------------------------------------------------------ MixedHmc ---
+
+/// numpyro's MixedHMC example: a four-component location mixture with the
+/// component as a discrete latent site.
+struct Modes;
+
+impl Model for Modes {
+    fn run<R: Real, H: Handler<R>>(&self, h: &mut H) {
+        let c = h.sample("c", Categorical::new(&[0.15, 0.3, 0.3, 0.25][..]));
+        let loc = [-2.0, 0.0, 2.0, 4.0][c.value() as usize];
+        h.sample("x", Normal::new(loc, 0.5));
+    }
+}
+
+#[test]
+fn mixed_hmc_samples_a_multimodal_mixture() {
+    // E[x] = 1.3, Var[x] = 0.25 + Var[loc] = 0.25 + 4.11 = 4.36
+    type Configure = fn(MixedHmc<'_, Modes>) -> MixedHmc<'_, Modes>;
+    let variants: [(&str, Configure); 4] = [
+        ("gibbs", |k| k),
+        ("modified gibbs", |k| k.modified(true)),
+        ("random walk", |k| k.random_walk(true)),
+        ("modified random walk", |k| k.random_walk(true).modified(true)),
+    ];
+    for (name, configure) in variants {
+        let kernel = configure(
+            MixedHmc::new(&Modes)
+                .trajectory_length(1.2)
+                .num_discrete_updates(20),
+        );
+        let s = MCMC::new(kernel, 1000, 20_000).num_chains(2).run(0);
+        let x = s.get("x");
+        let (m, v) = (x.scalar_mean(), x.scalar_std().powi(2));
+        assert!((m - 1.3).abs() < 0.1, "{name}: mean {m}");
+        assert!((v - 4.36).abs() < 0.3, "{name}: var {v}");
+        let c = s.get("c").column(0);
+        for (k, p) in [0.15, 0.3, 0.3, 0.25].iter().enumerate() {
+            let freq = c.iter().filter(|v| **v == k as f64).count() as f64 / c.len() as f64;
+            assert!((freq - p).abs() < 0.03, "{name}: P(c = {k}) = {freq}");
+        }
+        let ap = s.extra("accept_prob").scalar_mean();
+        assert!(ap > 0.5, "{name}: accept {ap}");
+    }
+}
+
+#[test]
+fn mixed_hmc_agrees_with_enumeration() {
+    // the control-flow model above, whose posterior is known by quadrature
+    let m = switch();
+    let (pz, emu) = switch_truth(&m);
+    let s = MCMC::new(MixedHmc::new(&m).trajectory_length(1.5), 1000, 20_000)
+        .num_chains(2)
+        .run(4);
+    assert_close(s.get("z").scalar_mean(), pz, 0.03, "P(z=1), MixedHmc");
+    assert_close(s.get("mu").scalar_mean(), emu, 0.04, "E[mu], MixedHmc");
+}
+
+// ------------------------------------------------------------------ HmcGibbs ---
+
+/// `x, y ~ N(0, 1)`, `0 ~ N(x + y, 1)`: posterior variances 2/3, covariance -1/3.
+struct Sum;
+
+impl Model for Sum {
+    fn run<R: Real, H: Handler<R>>(&self, h: &mut H) {
+        let x = h.sample("x", Normal::new(0.0, 1.0));
+        let y = h.sample("y", Normal::new(0.0, 1.0));
+        h.observe("obs", Normal::new(x + y, 1.0), &[0.0]);
+    }
+}
+
+#[test]
+fn hmc_gibbs_with_a_conjugate_update() {
+    use rand::Rng;
+    let conditional = |rng: &mut ChainRng, _gibbs: &SiteValues, hmc: &SiteValues| -> SiteValues {
+        // x | y ~ N(-y / 2, 1 / 2)
+        let e: f64 = rng.sample(rand_distr::StandardNormal);
+        [("x".to_string(), vec![-0.5 * hmc["y"][0] + e * 0.5f64.sqrt()])].into()
+    };
+    for nuts in [true, false] {
+        let kernel = if nuts {
+            HmcGibbs::nuts(&Sum, &["x"], conditional)
+        } else {
+            // 2 pi is one full period of a unit Gaussian; use a length that mixes
+            HmcGibbs::hmc(&Sum, &["x"], conditional).configure(|k| k.trajectory_length(1.3))
+        };
+        let s = MCMC::new(kernel, 500, 20_000).num_chains(2).run(3);
+        let (x, y) = (s.get("x"), s.get("y"));
+        assert!(
+            x.scalar_mean().abs() < 0.05 && y.scalar_mean().abs() < 0.05,
+            "nuts {nuts}: means {} {} sd {} {}",
+            x.scalar_mean(),
+            y.scalar_mean(),
+            x.scalar_std(),
+            y.scalar_std()
+        );
+        let want = (2.0f64 / 3.0).sqrt();
+        assert!((x.scalar_std() - want).abs() < 0.03, "std x {}", x.scalar_std());
+        assert!((y.scalar_std() - want).abs() < 0.03, "std y {}", y.scalar_std());
+        let (xs, ys) = (x.column(0), y.column(0));
+        let cov = xs.iter().zip(&ys).map(|(a, b)| a * b).sum::<f64>() / xs.len() as f64;
+        assert!((cov + 1.0 / 3.0).abs() < 0.03, "cov {cov}");
+    }
+}
+
+#[test]
+fn hmc_gibbs_drives_a_discrete_site() {
+    // the user function resamples the component of `Modes` from its conditional
+    use rand::Rng;
+    let kernel = HmcGibbs::nuts(
+        &Modes,
+        &["c"],
+        |rng: &mut ChainRng, _g: &SiteValues, hmc: &SiteValues| {
+            let x = hmc["x"][0];
+            let w: Vec<f64> = [0.15f64, 0.3, 0.3, 0.25]
+                .iter()
+                .zip([-2.0, 0.0, 2.0, 4.0])
+                .map(|(p, loc)| p * (-0.5 * ((x - loc) / 0.5f64).powi(2)).exp())
+                .collect();
+            let mut u = rng.random::<f64>() * w.iter().sum::<f64>();
+            let mut c = 3;
+            for (k, wk) in w.iter().enumerate() {
+                u -= wk;
+                if u <= 0.0 {
+                    c = k;
+                    break;
+                }
+            }
+            [("c".to_string(), vec![c as f64])].into()
+        },
+    );
+    let s = MCMC::new(kernel, 500, 40_000).num_chains(4).run(0);
+    let x = s.get("x");
+    assert!((x.scalar_mean() - 1.3).abs() < 0.2, "mean {}", x.scalar_mean());
+    assert!(
+        (x.scalar_std().powi(2) - 4.36).abs() < 0.5,
+        "var {}",
+        x.scalar_std().powi(2)
+    );
+}

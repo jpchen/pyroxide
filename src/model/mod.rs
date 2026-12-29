@@ -142,6 +142,35 @@ pub trait Handler<R: Real> {
         let total = marginal_log_lik(name, &dist, n, log_lik);
         self.factor(name, total);
     }
+
+    /// Add `n` conditionally independent terms to the log joint density:
+    /// `sum_i log_factor(i)`, typically the log-likelihood of datum `i`.
+    ///
+    /// For most handlers this is the same as a [`factor`](Self::factor) of
+    /// the sum. Declaring the terms separately lets inference treat them
+    /// individually: [`HmcEcs`](crate::infer::HmcEcs) evaluates only a
+    /// subsample of them per step, and
+    /// [`log_likelihood`] reports them
+    /// pointwise.
+    ///
+    /// ```
+    /// use pyroxide::prelude::*;
+    ///
+    /// struct Tall { y: Vec<f64> }
+    ///
+    /// impl Model for Tall {
+    ///     fn run<R: Real, H: Handler<R>>(&self, h: &mut H) {
+    ///         let mu = h.sample("mu", Normal::new(0.0, 1.0));
+    ///         h.plate_factor("y", self.y.len(), |i| {
+    ///             Normal::new(mu, 1.0).log_prob_data(&self.y[i..i + 1])
+    ///         });
+    ///     }
+    /// }
+    /// ```
+    fn plate_factor<F: FnMut(usize) -> R>(&mut self, name: &str, n: usize, log_factor: F) {
+        let total: R = (0..n).map(log_factor).sum();
+        self.factor(name, total);
+    }
 }
 
 /// The values `lo..lo + k` a discrete site with this support can take.

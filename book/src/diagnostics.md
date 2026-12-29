@@ -49,6 +49,41 @@ draws per chain:
 
 These are ports of `numpyro.diagnostics` and reproduce its reference values.
 
+## Model comparison
+
+`log_likelihood` gives the pointwise log-likelihood of each observed site,
+one value per posterior draw and observation. `waic` and `loo` (PSIS-LOO) turn
+it into an estimate of out-of-sample predictive accuracy on the log scale,
+where higher is better:
+
+```rust
+use pyroxide::diagnostics::{elpd_diff, loo, waic};
+
+let ll = log_likelihood(&model, &samples);
+let l = loo(ll.get("y"));
+println!("elpd_loo {:.1} (se {:.1}), p_loo {:.1}", l.elpd, l.se, l.p);
+assert_eq!(l.num_bad_k(0.7), 0);           // Pareto k diagnostics
+
+let (diff, se) = elpd_diff(&l, &loo(other_ll.get("y")));
+```
+
+Observations with Pareto `k` above 0.7 are too influential for importance
+sampling; their contribution is unreliable. For several observed sites, join
+their arrays with `Array::concat`. The conventions follow ArviZ, and `loo`
+reproduces `az.loo`.
+
+To continue in Python, write the fit with its log-likelihood:
+
+```rust
+std::fs::write("fit.json", to_arviz_json(&samples, &[("log_likelihood", &ll)]))?;
+```
+
+```python
+import json, numpy as np, arviz as az
+groups = json.load(open("fit.json"))
+idata = az.from_dict({g: {k: np.asarray(v) for k, v in vs.items()} for g, vs in groups.items()})
+```
+
 ## Posterior predictive checks
 
 `Predictive` re-runs the model with latent sites replayed from posterior draws

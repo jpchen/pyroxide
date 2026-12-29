@@ -97,10 +97,10 @@ let samples = MCMC::new(HmcKernel::nuts(banana), 1000, 2000).run(1);
 |---|---|
 | `ad` | thread-local flat tape, `Real` trait for `f64` / `Var`, n-ary nodes with analytic partials |
 | `dist` | Normal, LogNormal, HalfNormal, Cauchy, HalfCauchy, StudentT, Uniform, Exponential, Gamma, InverseGamma, Beta, Pareto, Laplace, ImproperUniform, Bernoulli, Binomial, Poisson, Categorical, Dirichlet, MultivariateNormal, LKJCholesky, `Ordered<D>`; fused GLM likelihoods `BernoulliLogitGlm`, `PoissonLogGlm`, `NormalIdGlm` |
-| `model` | `Model` / `Handler` traits, constraint transforms (positive, interval, simplex, ordered, correlation Cholesky), layout discovery, log-density / tracing / postprocessing handlers, `Predictive` |
-| `infer` | `Potential`; kernels `HmcKernel` (NUTS + HMC), `MAMS` (adjusted microcanonical), `BarkerMH`, `AIES` / `ESS` (ensemble), `MetropolisHastings`; warmup adaptation; `MCMC` driver with parallel chains; `Samples` |
+| `model` | `Model` / `Handler` traits, constraint transforms (positive, interval, simplex, ordered, correlation Cholesky), layout discovery, log-density / tracing / postprocessing handlers, `Predictive`, pointwise `log_likelihood` |
+| `infer` | `Potential`; kernels `HmcKernel` (NUTS + HMC), `MAMS` / `MCLMC` (adjusted / unadjusted microcanonical), `BarkerMH`, `AIES` / `ESS` (ensemble), `SA`, `MetropolisHastings`, `DiscreteHmcGibbs` / `MixedHmc` / `HmcGibbs` (discrete and blocked updates), `HmcEcs` (subsampling); warmup adaptation; `MCMC` driver with parallel chains, thinning and checkpoints; `Samples` with JSON save/load |
 | `infer::svi` | `SVI` with the reparameterized ELBO, `AutoDelta` / `AutoDiagonalNormal` / `AutoMultivariateNormal`, `Adam` / `ClippedAdam` / `Sgd`, minibatching via `push_scale` + `subsample` |
-| `diagnostics` | ESS, R-hat, split R-hat, HPDI, autocorrelation, summary table |
+| `diagnostics` | ESS, R-hat, split R-hat, HPDI, autocorrelation, summary table; WAIC and PSIS-LOO |
 
 ## Tests
 
@@ -134,11 +134,12 @@ cross-validation, cold start, and an ODE model) and writes JSON records to
 
 ## Status
 
-Seven MCMC kernels, SVI with autoguides and minibatching, 25 distributions, the
-model layer and predictive simulation are implemented and tested. Discrete
-latent variables are supported by exact enumeration (`ModelPotential`,
-`Handler::marginalize`) and by Gibbs within NUTS (`DiscreteHmcGibbs`). Not yet:
-a broadcasting shape system, GPU. See
+Thirteen MCMC kernels, SVI with autoguides and minibatching, 25 distributions,
+the model layer, predictive simulation and model comparison (WAIC, PSIS-LOO)
+are implemented and tested. Discrete latent variables are supported by exact
+enumeration (`ModelPotential`, `Handler::marginalize`), by Gibbs within NUTS
+(`DiscreteHmcGibbs`) and by `MixedHmc`. Draws export to JSON that ArviZ reads.
+Not yet: a broadcasting shape system, GPU. See
 `docs/PARITY.md` for the feature-by-feature status against NumPyro and the
 roadmap in `docs/DESIGN.md`.
 

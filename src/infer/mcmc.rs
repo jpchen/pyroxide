@@ -426,7 +426,7 @@ impl Progress {
             self.divergences.fetch_add(1, Ordering::Relaxed);
         }
         let done = self.done.fetch_add(1, Ordering::Relaxed) + 1;
-        if done % 16 != 0 && done != self.total {
+        if !done.is_multiple_of(16) && done != self.total {
             return;
         }
         // whichever chain gets the lock redraws, at most ten times a second
@@ -632,9 +632,9 @@ impl<K: Kernel> MCMC<K> {
     /// Whether the draw produced by (0-based) iteration `it` is kept.
     fn keeps(&self, it: usize) -> bool {
         if it < self.num_warmup {
-            self.collect_warmup && (it + 1) % self.thinning == 0
+            self.collect_warmup && (it + 1).is_multiple_of(self.thinning)
         } else {
-            (it - self.num_warmup + 1) % self.thinning == 0
+            (it - self.num_warmup + 1).is_multiple_of(self.thinning)
         }
     }
 

@@ -1,9 +1,10 @@
 //! # pyroxide
 //!
 //! Fast, decoupled probabilistic programming in Rust. Write a generative model
-//! once, as ordinary Rust, and fit it with NUTS, HMC, MAMS, Barker MH,
-//! ensemble samplers, random-walk Metropolis–Hastings, or stochastic
-//! variational inference, without changing the model.
+//! once, as ordinary Rust, and fit it with NUTS, HMC, microcanonical samplers
+//! (MAMS, MCLMC), Barker MH, ensemble and other gradient-free samplers, Gibbs
+//! and subsampling variants of HMC, or stochastic variational inference,
+//! without changing the model.
 //!
 //! pyroxide re-creates the core of [NumPyro](https://github.com/pyro-ppl/numpyro)
 //! without JAX: a Stan-style reverse-mode autodiff tape, distributions with
@@ -50,10 +51,15 @@
 //! * [`dist`] – distributions with analytic gradients.
 //! * [`infer`] – the [`Potential`](infer::Potential) boundary, MCMC kernels
 //!   ([`HmcKernel`](infer::HmcKernel), [`MAMS`](infer::MAMS),
-//!   [`BarkerMH`](infer::BarkerMH), [`AIES`](infer::AIES),
-//!   [`ESS`](infer::ESS), [`MetropolisHastings`](infer::MetropolisHastings)),
-//!   the [`MCMC`](infer::MCMC) driver, and [`svi`](infer::svi).
-//! * [`diagnostics`] – effective sample size, R-hat, HPDI, summary tables.
+//!   [`MCLMC`](infer::MCLMC), [`BarkerMH`](infer::BarkerMH),
+//!   [`AIES`](infer::AIES), [`ESS`](infer::ESS), [`SA`](infer::SA),
+//!   [`MetropolisHastings`](infer::MetropolisHastings),
+//!   [`DiscreteHmcGibbs`](infer::DiscreteHmcGibbs),
+//!   [`MixedHmc`](infer::MixedHmc), [`HmcGibbs`](infer::HmcGibbs),
+//!   [`HmcEcs`](infer::HmcEcs)), the [`MCMC`](infer::MCMC) driver, and
+//!   [`svi`](infer::svi).
+//! * [`diagnostics`] – effective sample size, R-hat, HPDI, summary tables,
+//!   WAIC and PSIS-LOO.
 //! * [`ad`] – the reverse-mode autodiff tape and the [`Real`] scalar trait.
 //! * [`linalg`], [`special`] – the dense linear algebra and special functions
 //!   the above are built on.
@@ -84,9 +90,10 @@ pub mod prelude {
     pub use crate::dist::*;
     pub use crate::infer::svi::subsample;
     pub use crate::infer::{
-        Adam, AutoDelta, AutoDiagonalNormal, AutoMultivariateNormal, BarkerMH, DiscreteHmcGibbs, FnPotential,
-        HmcKernel, InitStrategy, MetropolisHastings, ModelPotential, Potential, Samples, AIES, ESS, MAMS,
-        MCMC, SVI,
+        to_arviz_json, Adam, AutoDelta, AutoDiagonalNormal, AutoMultivariateNormal, BarkerMH, ChainRng,
+        Checkpoint, DiscreteHmcGibbs, FnPotential, HmcEcs, HmcGibbs, HmcKernel, InitStrategy,
+        MetropolisHastings, MixedHmc, ModelPotential, Potential, Samples, SiteValues, AIES, ESS, MAMS, MCLMC,
+        MCMC, SA, SVI,
     };
     pub use crate::model::{log_likelihood, Handler, Model, Predictive};
 }

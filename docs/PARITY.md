@@ -16,17 +16,17 @@ Priority reflects the plan: **P0** this round, **P1** next, **P2** later.
 | `AIES` (affine-invariant ensemble) | ✅ `AIES` | P0 | DE and stretch moves, gradient-free, ensemble of walkers |
 | `ESS` (ensemble slice) | ✅ `ESS` | P0 | differential move + stepping out / shrinking, `mu` tuning |
 | `MAMS` (adjusted microcanonical, contrib) | ✅ `MAMS` | P0 | isokinetic McLachlan integrator, Halton-jittered length, dual averaging + variance-based `L` |
-| `MCLMC` (unadjusted, contrib) | ⬜ | P1 | shares integrator with MAMS; needs energy-variance tuner |
+| `MCLMC` (unadjusted, contrib) | ✅ `MCLMC` | | shares the isokinetic integrator with MAMS; three-stage tuner runs during warmup; `eev_per_dim` and `alarm` diagnostics |
 | random-walk Metropolis (no NumPyro built-in) | ✅ `MetropolisHastings` | | adaptive scale + covariance |
-| `SA` (sample adaptive) | ⬜ | P2 | gradient-free; needs 10^5 warmup, low value vs ESS/AIES |
+| `SA` (sample adaptive) | ✅ `SA` | | gradient-free; dense or diagonal population covariance; needs a long warmup |
 | `DiscreteHMCGibbs` | ✅ `DiscreteHmcGibbs` | | Gibbs and modified Gibbs within NUTS/HMC; finite supports |
-| `HMCGibbs` (user-supplied conditionals) | ⬜ | P2 | |
-| `MixedHMC` | ⬜ | P2 | discrete + continuous |
-| `HMCECS` (energy-conserving subsampling) | ⬜ | P2 | needs subsample plates + control variates |
-| chain methods | 🟡 | | `parallel` (rayon) and `sequential`; no `vectorized` (see SIMD scalar idea in DESIGN §11) |
-| `MCMC.warmup` / `post_warmup_state` reuse | ⬜ | P1 | driver refactor: expose `Kernel::State` between runs |
-| `thinning` | ⬜ | P1 | trivial in the driver |
-| progress bar | 🟡 | | one line per phase; no live bar |
+| `HMCGibbs` (user-supplied conditionals) | ✅ `HmcGibbs` | | any sites, continuous or discrete, updated by a user function; HMC/NUTS on the rest |
+| `MixedHMC` | ✅ `MixedHmc` | | Gibbs, modified Gibbs and random-walk discrete proposals |
+| `HMCECS` (energy-conserving subsampling) | ✅ `HmcEcs` | | over a `Handler::plate_factor` site; block updates; Taylor control variate of degree 1 or 2 (Hessians by finite differences of the gradient). One subsampled site per model |
+| chain methods | 🟡 | | `parallel` (rayon) and `sequential`; no `vectorized`, which is a JAX batching device with no counterpart for a scalar tape (see the SIMD scalar idea in DESIGN §11) |
+| `MCMC.warmup` / `post_warmup_state` reuse | ✅ | | `MCMC::warmup`, `run_with_checkpoint`, `resume` over a cloneable `Checkpoint`; a resumed run reproduces a single run bit for bit |
+| `thinning` | ✅ `MCMC::thinning` | | |
+| progress bar | ✅ | | live single-line bar (rate, divergences, time left) on a terminal; one line per chain and phase otherwise |
 | `extra_fields` | ✅ | | all kernel stats always collected |
 | `init_to_uniform` / `init_to_value` | ✅ | | |
 | `init_to_median` / `init_to_mean` / `init_to_sample` / `init_to_feasible` | 🟡 | P1 | `Tracer` makes sample/median easy |
@@ -98,7 +98,7 @@ for how it maps onto pyroxide's handler model without coroutines.
 | `condition` / `substitute` | ✅ `Tracer::with_values` | | |
 | `seed` | ✅ (explicit RNG everywhere) | | |
 | `Predictive` | ✅ | | |
-| `log_likelihood` | ⬜ | P1 | one more handler: per-site observed log_prob per draw |
+| `log_likelihood` | ✅ `model::log_likelihood` | | pointwise per observed site, `plate_factor` site and marginalized site |
 | `deterministic` | ✅ | | |
 | `factor` | ✅ | | |
 | `plate` (independence + subsampling) | ✅ | | plates via `expand`; subsampling via `push_scale` + `subsample` |
@@ -113,7 +113,8 @@ for how it maps onto pyroxide's handler model without coroutines.
 | NumPyro | pyroxide |
 |---|---|
 | `effective_sample_size`, `gelman_rubin`, `split_gelman_rubin`, `autocorrelation`, `autocovariance`, `hpdi`, `summary`, `print_summary` | ✅ |
-| ArviZ interop (`az.from_numpyro`) | ⬜ P1 — write `InferenceData`-compatible NetCDF/zarr, or a simple JSON/Arrow dump |
+| WAIC, PSIS-LOO (via ArviZ in NumPyro) | ✅ `diagnostics::{waic, loo, elpd_diff}`; `loo` matches `az.loo` |
+| ArviZ interop (`az.from_numpyro`) | 🟡 `to_arviz_json` / `Samples::save` write the nested-dictionary JSON that `az.from_dict` reads (posterior, sample_stats, log_likelihood, predictive groups). No NetCDF or zarr writer |
 
 ## Infrastructure
 
@@ -121,5 +122,5 @@ for how it maps onto pyroxide's handler model without coroutines.
 |---|---|
 | GPU / TPU | ✖ (see DESIGN §12 for the tensor-backend discussion) |
 | float32 | ⬜ P1 (`Real for f32`) |
-| pickling / serialization of samples | ⬜ P1 (serde feature) |
+| pickling / serialization of samples | ✅ JSON: `Samples::save` / `load` (bit-exact round trip) |
 | documentation site | 🟡 book builds; Pages needs a public repo |

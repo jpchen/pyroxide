@@ -92,15 +92,16 @@ cost for models that lean on batch/event semantics.
 | Windowed (Stan) warmup, dense & diagonal mass | ✅ | ✅ | ✅ | ✅ |
 | Barker MH | ✅ | ✅ | ✖ | ✖ |
 | MAMS (adjusted microcanonical) | ✅ | 🟡 contrib | ✖ | ✖ |
-| MCLMC (unadjusted microcanonical) | ⬜ | 🟡 contrib | ✖ | ✖ |
+| MCLMC (unadjusted microcanonical) | ✅ | 🟡 contrib | ✖ | ✖ |
 | AIES / ESS (ensemble) | ✅ | ✅ | ✖ | ✖ |
 | Random-walk Metropolis | ✅ | ✖ | ✖ | ✖ |
-| Sample-adaptive (SA) | ⬜ | ✅ | ✖ | ✖ |
+| Sample-adaptive (SA) | ✅ | ✅ | ✖ | ✖ |
 | Discrete Gibbs within HMC/NUTS | ✅ `DiscreteHmcGibbs` | ✅ | 🟡 | ✖ |
-| HMC-within-Gibbs (user conditionals), MixedHMC | ⬜ | ✅ | 🟡 | ✖ |
-| HMCECS (subsampling MCMC) | ⬜ | ✅ | ✖ | ✖ |
+| HMC-within-Gibbs (user conditionals), MixedHMC | ✅ `HmcGibbs`, `MixedHmc` | ✅ | 🟡 | ✖ |
+| HMCECS (subsampling MCMC) | ✅ `HmcEcs` (one subsampled site, Taylor control variate) | ✅ | ✖ | ✖ |
 | Discrete latent enumeration | 🟡 sequential (global sites) and plate-local (`marginalize`); no chain-structured elimination | ✅ (funsor) | ✅ (funsor) | 🟡 marginalize by hand |
 | Parallel chains | ✅ rayon threads | ✅ `pmap`/`vectorized` | ✅ multiprocessing | ✅ processes/threads |
+| Thinning, warmup reuse / resume | ✅ | ✅ | 🟡 | ✅ |
 | Vectorized chains (one kernel, many chains in lockstep) | ⬜ | ✅ | ✖ | ✖ |
 
 ### Variational and point inference
@@ -202,12 +203,12 @@ NumPyro with `vmap`. No head-to-head against Pyro has been run.
 |---|---|---|---|---|
 | ESS, R-hat, split R-hat, HPDI, autocorrelation, summary table | ✅ | ✅ | ✅ | ✅ |
 | Divergence / tree-depth / energy stats | ✅ | ✅ | ✅ | ✅ (+ E-BFMI) |
-| ArviZ interop | ⬜ P1 | ✅ | ✅ | ✅ |
+| ArviZ interop | 🟡 JSON that `az.from_dict` reads; no NetCDF | ✅ | ✅ | ✅ |
 | Plotting | ✖ (bring your own) | via ArviZ | via ArviZ | via ArviZ / bayesplot |
 | Posterior predictive | ✅ `Predictive` | ✅ | ✅ | ✅ `generated quantities` |
-| `log_likelihood` for PSIS-LOO/WAIC | ⬜ P1 | ✅ | ✅ | ✅ (loo package) |
+| `log_likelihood` for PSIS-LOO/WAIC | ✅ plus built-in `waic` and `loo` | ✅ | ✅ | ✅ (loo package) |
 | Model rendering (graphviz) | ⬜ | ✅ | ✅ | ✖ |
-| Serialization of draws | ⬜ P1 (serde) | ✅ | ✅ | ✅ (CSV) |
+| Serialization of draws | ✅ JSON | ✅ | ✅ | ✅ (CSV) |
 | Formula interface (brms/bambi style) | ✖ | ✖ | ✖ | ✅ via brms/rstanarm |
 | Community / packages | new, single crate | large | large | largest in applied Bayesian stats |
 | Language | Rust | Python | Python | DSL + R/Python/Julia wrappers |
@@ -253,10 +254,10 @@ Beyond the per-row gaps above, the load-bearing omissions:
 3. **Discrete latent variables are limited to finite supports.** They are summed
    out by sequential enumeration or `marginalize`, or sampled by
    `DiscreteHmcGibbs`. There is no variable elimination along chains (HMMs need a
-   hand-written forward algorithm), no MixedHMC, and no enumeration in SVI guides.
+   hand-written forward algorithm) and no enumeration in SVI guides.
 4. **25 distributions,** against ~100 in NumPyro and Pyro.
-5. **No ArviZ / serialization.** Draws live in a `Samples` struct; getting them
-   into the standard diagnostic ecosystem means writing the bridge yourself.
+5. **ArviZ only through JSON.** `Samples` saves to a JSON layout that
+   `az.from_dict` reads; there is no NetCDF or zarr writer and no plotting.
 6. **No neural-network integration.** No autodiff interop with a DL framework.
 7. **New and unvalidated by use.** The kernels are tested against NumPyro's own
    posterior tests and the warmup is a numerically exact port, but nothing here

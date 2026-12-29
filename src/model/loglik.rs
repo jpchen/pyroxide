@@ -57,6 +57,10 @@ impl<'a> Handler<f64> for PointwiseLogLik<'a> {
     fn sample_given(&mut self, name: &str, _value: Vec<f64>, _log_prob: f64) -> Vec<f64> {
         self.lookup(name)
     }
+    fn plate_factor<F: FnMut(usize) -> f64>(&mut self, name: &str, n: usize, log_factor: F) {
+        self.out
+            .push((name.to_string(), (0..n).map(log_factor).collect()));
+    }
     /// A marginalized site carries the likelihood of its elements: element
     /// `i` contributes `log sum_k p(k) exp(log_lik(i, k))`.
     fn marginalize<D: Distribution<f64>, F: FnMut(usize, usize) -> f64>(
@@ -85,7 +89,8 @@ impl<'a> Handler<f64> for PointwiseLogLik<'a> {
 ///
 /// Returns one `chains x draws x n` array per observed site, where `n` is the
 /// number of observations (events, for multivariate likelihoods) at the site.
-/// Sites declared with [`Handler::marginalize`] are included, with the
+/// Sites declared with [`Handler::plate_factor`] report their terms, and
+/// sites declared with [`Handler::marginalize`] are included with the
 /// discrete variable summed out per element. Minibatch scales
 /// ([`Handler::push_scale`]) are not applied. A family that cannot report
 /// per-element terms contributes its whole site as a single observation.

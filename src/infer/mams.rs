@@ -37,6 +37,15 @@ pub enum Integrator {
     VelocityVerlet,
 }
 
+impl Integrator {
+    pub(crate) fn coefficients(self) -> &'static [f64] {
+        match self {
+            Integrator::McLachlan => &MCLACHLAN,
+            Integrator::VelocityVerlet => &VELOCITY_VERLET,
+        }
+    }
+}
+
 /// MAMS kernel.
 pub struct MAMS<P: Potential> {
     potential: P,
@@ -124,59 +133,9 @@ impl<P: Potential> MAMS<P> {
     }
 
     fn coefficients(&self) -> &'static [f64] {
-        match self.integrator {
-            Integrator::McLachlan => &MCLACHLAN,
-            Integrator::VelocityVerlet => &VELOCITY_VERLET,
-        }
+        self.integrator.coefficients()
     }
 
-    /// One ESH momentum update (Steeg & Galstyan 2021, eq. 16). `u` is the
-    /// unit momentum, `g` the gradient of the *log density*. Returns the
-    /// kinetic-energy change; writes the kinetic gradient (velocity) to `kg`.
-    fn momentum_update(
-        &self,
-        u: &mut [f64],
-        g: &[f64],
-        sqrt_inv_mass: &[f64],
-        delta_scale: f64,
-        ws: &mut Ws,
-    ) -> f64 {
-        let d = u.len();
-        let dm1 = (d - 1) as f64;
-        let mut gnorm2 = 0.0;
-        for i in 0..d {
-            ws.e[i] = g[i] * sqrt_inv_mass[i];
-            gnorm2 += ws.e[i] * ws.e[i];
-        }
-        let gnorm = gnorm2.sqrt();
-        if gnorm > 1e-13 {
-            for v in ws.e.iter_mut() {
-                *v /= gnorm;
-            }
-        }
-        let mut proj = 0.0;
-        for i in 0..d {
-            proj += u[i] * ws.e[i];
-        }
-        let delta = delta_scale * gnorm / dm1;
-        let zeta = (-delta).exp();
-        let mut norm2 = 0.0;
-        for i in 0..d {
-            let v = ws.e[i] * (1.0 - zeta) * (1.0 + zeta + proj * (1.0 - zeta)) + 2.0 * zeta * u[i];
-            ws.tmp[i] = v;
-            norm2 += v * v;
-        }
-        let norm = norm2.sqrt();
-        for i in 0..d {
-            u[i] = if norm > 1e-13 { ws.tmp[i] / norm } else { ws.tmp[i] };
-            ws.kg[i] = u[i] * sqrt_inv_mass[i];
-        }
-        (delta - std::f64::consts::LN_2 + (1.0 + proj + (1.0 - proj) * zeta * zeta).ln()) * dm1
-    }
-
-    /// One deterministic isokinetic integrator step. Returns the kinetic-energy
-    /// change; updates `z`, `u`, `logp`, `grad` in place.
-    #[allow(clippy::too_many_arguments)]
     fn isokinetic_step(
         &self,
         step: f64,
@@ -187,23 +146,17 @@ impl<P: Potential> MAMS<P> {
         sqrt_inv_mass: &[f64],
         ws: &mut Ws,
     ) -> f64 {
-        let coefs = self.coefficients();
-        let mut ke = 0.0;
-        for (i, &c) in coefs[..coefs.len() - 1].iter().enumerate() {
-            if i % 2 == 0 {
-                ke += self.momentum_update(u, grad, sqrt_inv_mass, step * c, ws);
-            } else {
-                for k in 0..z.len() {
-                    z[k] += step * c * ws.kg[k];
-                }
-                *logp = -self.potential.value_and_grad(z, grad);
-                for g in grad.iter_mut() {
-                    *g = -*g;
-                }
-            }
-        }
-        ke += self.momentum_update(u, grad, sqrt_inv_mass, step * coefs[coefs.len() - 1], ws);
-        ke
+        isokinetic_step(
+            &self.potential,
+            self.coefficients(),
+            step,
+            z,
+            u,
+            logp,
+            grad,
+            sqrt_inv_mass,
+            ws,
+        )
     }
 
     /// One Metropolis-adjusted trajectory. Returns (accept_prob, energy_change,
@@ -265,6 +218,75 @@ impl<P: Potential> MAMS<P> {
     }
 }
 
+/// One ESH momentum update (Steeg & Galstyan 2021, eq. 16). `u` is the
+/// unit momentum, `g` the gradient of the *log density*. Returns the
+/// kinetic-energy change; writes the kinetic gradient (velocity) to `kg`.
+fn momentum_update(u: &mut [f64], g: &[f64], sqrt_inv_mass: &[f64], delta_scale: f64, ws: &mut Ws) -> f64 {
+    let d = u.len();
+    let dm1 = (d - 1) as f64;
+    let mut gnorm2 = 0.0;
+    for i in 0..d {
+        ws.e[i] = g[i] * sqrt_inv_mass[i];
+        gnorm2 += ws.e[i] * ws.e[i];
+    }
+    let gnorm = gnorm2.sqrt();
+    if gnorm > 1e-13 {
+        for v in ws.e.iter_mut() {
+            *v /= gnorm;
+        }
+    }
+    let mut proj = 0.0;
+    for i in 0..d {
+        proj += u[i] * ws.e[i];
+    }
+    let delta = delta_scale * gnorm / dm1;
+    let zeta = (-delta).exp();
+    let mut norm2 = 0.0;
+    for i in 0..d {
+        let v = ws.e[i] * (1.0 - zeta) * (1.0 + zeta + proj * (1.0 - zeta)) + 2.0 * zeta * u[i];
+        ws.tmp[i] = v;
+        norm2 += v * v;
+    }
+    let norm = norm2.sqrt();
+    for i in 0..d {
+        u[i] = if norm > 1e-13 { ws.tmp[i] / norm } else { ws.tmp[i] };
+        ws.kg[i] = u[i] * sqrt_inv_mass[i];
+    }
+    (delta - std::f64::consts::LN_2 + (1.0 + proj + (1.0 - proj) * zeta * zeta).ln()) * dm1
+}
+
+/// One deterministic isokinetic integrator step. Returns the kinetic-energy
+/// change; updates `z`, `u`, `logp`, `grad` in place.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn isokinetic_step<P: Potential>(
+    potential: &P,
+    coefs: &[f64],
+    step: f64,
+    z: &mut [f64],
+    u: &mut [f64],
+    logp: &mut f64,
+    grad: &mut [f64],
+    sqrt_inv_mass: &[f64],
+    ws: &mut Ws,
+) -> f64 {
+    let mut ke = 0.0;
+    for (i, &c) in coefs[..coefs.len() - 1].iter().enumerate() {
+        if i % 2 == 0 {
+            ke += momentum_update(u, grad, sqrt_inv_mass, step * c, ws);
+        } else {
+            for k in 0..z.len() {
+                z[k] += step * c * ws.kg[k];
+            }
+            *logp = -potential.value_and_grad(z, grad);
+            for g in grad.iter_mut() {
+                *g = -*g;
+            }
+        }
+    }
+    ke += momentum_update(u, grad, sqrt_inv_mass, step * coefs[coefs.len() - 1], ws);
+    ke
+}
+
 /// `(i+1)`-th element of the base-2 van der Corput (Halton) sequence.
 fn halton(i: usize) -> f64 {
     let mut n = i + 1;
@@ -287,11 +309,22 @@ fn rescale(mu: f64) -> f64 {
     k + x
 }
 
+/// Scratch buffers of the isokinetic integrator.
 #[derive(Clone, Debug, Default)]
-struct Ws {
+pub(crate) struct Ws {
     e: Vec<f64>,
     tmp: Vec<f64>,
     kg: Vec<f64>,
+}
+
+impl Ws {
+    pub(crate) fn new(d: usize) -> Self {
+        Ws {
+            e: vec![0.0; d],
+            tmp: vec![0.0; d],
+            kg: vec![0.0; d],
+        }
+    }
 }
 
 /// Per-chain state of [`MAMS`].
@@ -381,11 +414,7 @@ impl<P: Potential> Kernel for MAMS<P> {
             u: vec![0.0; d],
             y: vec![0.0; d],
             y_grad: vec![0.0; d],
-            ws: Ws {
-                e: vec![0.0; d],
-                tmp: vec![0.0; d],
-                kg: vec![0.0; d],
-            },
+            ws: Ws::new(d),
         }
     }
 

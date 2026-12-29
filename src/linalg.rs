@@ -153,3 +153,59 @@ mod tests {
         assert!(cholesky(&[1.0, 2.0, 2.0, 1.0], 2).is_none());
     }
 }
+
+/// Rank-one update of a Cholesky factor in place: on return `L L^T` equals the
+/// old `L L^T + weight * x x^T` (`weight` may be negative, a downdate). `x` is
+/// used as scratch. Returns `false`, leaving `l` unusable, if the result is
+/// not positive definite.
+pub fn cholesky_update(l: &mut [f64], n: usize, x: &mut [f64], weight: f64) -> bool {
+    let sign = if weight < 0.0 { -1.0 } else { 1.0 };
+    let scale = weight.abs().sqrt();
+    x.iter_mut().for_each(|v| *v *= scale);
+    for k in 0..n {
+        let lkk = l[k * n + k];
+        let r2 = lkk * lkk + sign * x[k] * x[k];
+        if r2.is_nan() || r2 <= 0.0 {
+            return false;
+        }
+        let r = r2.sqrt();
+        let (c, s) = (r / lkk, x[k] / lkk);
+        l[k * n + k] = r;
+        for i in k + 1..n {
+            l[i * n + k] = (l[i * n + k] + sign * s * x[i]) / c;
+            x[i] = c * x[i] - s * l[i * n + k];
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+
+    #[test]
+    fn cholesky_update_matches_refactorization() {
+        let n = 4;
+        let a: Vec<f64> = vec![
+            4.0, 1.0, 0.5, 0.2, 1.0, 3.0, 0.3, 0.1, 0.5, 0.3, 2.0, 0.4, 0.2, 0.1, 0.4, 1.5,
+        ];
+        let x = [0.7, -0.3, 0.5, 0.2];
+        for &w in &[0.6, -0.6, 0.05, -0.05] {
+            let mut l = cholesky(&a, n).unwrap();
+            assert!(cholesky_update(&mut l, n, &mut x.to_vec(), w));
+            let mut b = a.clone();
+            for i in 0..n {
+                for j in 0..n {
+                    b[i * n + j] += w * x[i] * x[j];
+                }
+            }
+            let want = cholesky(&b, n).unwrap();
+            for (p, q) in l.iter().zip(&want) {
+                assert!((p - q).abs() < 1e-12, "w = {w}: {l:?} vs {want:?}");
+            }
+        }
+        // a downdate that leaves the matrix indefinite is reported
+        let mut l = cholesky(&a, n).unwrap();
+        assert!(!cholesky_update(&mut l, n, &mut [3.0, 0.0, 0.0, 0.0], -1.0));
+    }
+}

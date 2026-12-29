@@ -141,7 +141,7 @@ pub fn psis_log_weights(x: &mut [f64], reff: f64) -> f64 {
     x.iter_mut().for_each(|v| *v -= max);
     let tail = (n as f64 / 5.0).min(3.0 * (n as f64 / reff).sqrt()).ceil() as usize;
     let mut k = f64::INFINITY;
-    if tail + 1 <= n {
+    if tail < n {
         let mut order: Vec<usize> = (0..n).collect();
         order.sort_by(|a, b| x[*a].total_cmp(&x[*b]));
         let cutoff = x[order[n - tail - 1]].max(f64::MIN_POSITIVE.ln());

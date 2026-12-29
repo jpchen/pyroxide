@@ -423,6 +423,51 @@ were ported from numpyro with their tests:
 * Output is `Samples`: per site a `chains × draws × len` array, plus kernel
   diagnostics per iteration (`accept_prob`, `step_size`, `num_steps`,
   `diverging`, `energy`, …) and `print_summary()`.
+* `thinning(n)` keeps every `n`-th draw of each phase.
+* A `Checkpoint` holds every chain's kernel state and generator.
+  `warmup(seed)` returns one after adaptation, `run_with_checkpoint` after a
+  full run, and `resume(checkpoint)` continues without re-adapting. Kernels
+  need no support for this: warmup is driven by the iteration counter inside
+  their state, so continuing a state continues the chain. Warmup followed by
+  `resume` gives the same draws, bit for bit, as one `run` (tested).
+* `progress(true)` draws one live line for all chains when standard error is a
+  terminal; chains report through two atomics and whichever chain holds a
+  `try_lock` redraws, at most ten times a second.
+
+### 7.4 Pointwise log-likelihood and model comparison
+
+`model::log_likelihood` replays each posterior draw and returns, per observed
+site, a `chains × draws × n` array of per-observation log densities. The
+families only expose a summed `log_prob`, so the per-element terms are captured
+instead of recomputed: while a capture is active on the thread, the `f64` path
+of each family's loop also pushes its per-element term to a thread-local
+buffer. The check is `!R::DIFFERENTIABLE && active`, so it is compiled out of
+gradient code, and it is read once per site, not per element. A family without
+the hook contributes its site as a single observation.
+
+`diagnostics::{waic, loo}` consume one such array. `loo` is PSIS-LOO with the
+generalized-Pareto fit of Zhang & Stephens and ArviZ's conventions; on the
+`model_comparison` example it reproduces `az.loo` to the printed digits.
+`Samples::save` and `to_arviz_json` write the nested-dictionary JSON that
+`az.from_dict` reads, by hand (no serde dependency), and `Samples::load` reads
+it back exactly.
+
+### 7.5 Subsampling
+
+`Handler::plate_factor(name, n, |i| term_i)` declares `n` conditionally
+independent terms. It is a `factor` of their sum for every handler except two:
+`log_likelihood` reports the terms pointwise, and `HmcEcs` evaluates only the
+`m` items of the current subsample. The closure form is what makes this
+possible without a shape system: a batched `observe` cannot be sliced, but a
+closure can be called on any index.
+
+`HmcEcs` estimates the log-likelihood with a difference estimator around a
+Taylor expansion at a reference point, with the variance correction of
+Quiroz et al., and alternates a Metropolis update of a block of indices with an
+HMC/NUTS step. The estimator is a single tape node over the `m` item terms and
+`z`. Per-item Hessians come from central differences of the per-item gradient,
+which is linear in the function, so they sum exactly to the full-data Hessian
+computed the same way.
 
 ---
 

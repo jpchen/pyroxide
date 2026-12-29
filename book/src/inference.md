@@ -96,6 +96,72 @@ Random-walk MH with the proposal covariance estimated during warmup and the
 scale tuned toward the target acceptance rate. It uses only `Potential::value`,
 so it works for any density, including ones without gradients.
 
+### MCLMC (unadjusted microcanonical Langevin)
+
+```rust
+let kernel = MCLMC::new(potential).desired_energy_var(5e-4);
+let samples = MCMC::new(kernel, 5_000, 50_000).thinning(10).run(0);
+```
+
+The same isokinetic dynamics as MAMS without the accept/reject step. Each
+iteration is one integrator step (two gradients), so draws are cheap and
+strongly correlated: run many and thin. The price is a small bias, set by
+`desired_energy_var`; watch the `alarm` diagnostic the way you would watch
+divergences. Needs at least two dimensions.
+
+### Sample adaptive (SA)
+
+```rust
+let kernel = SA::new(potential).adapt_state_size(40);
+```
+
+Gradient-free: keeps a population of points, proposes from the Gaussian fitted
+to them, and needs one density evaluation per iteration. It wants a long
+warmup (tens of thousands of iterations) and a posterior that is roughly
+Gaussian.
+
+### Discrete sites and blocked updates
+
+`DiscreteHmcGibbs::nuts(&model)` resamples discrete sites from their full
+conditionals between NUTS steps. `MixedHmc::new(&model)` embeds the discrete
+updates in the HMC trajectory, which mixes better when discrete and continuous
+sites are strongly coupled. `HmcGibbs::nuts(&model, &["x"], gibbs_fn)` updates
+the named sites with your own function, which must draw from their conditional
+distribution, and everything else with NUTS:
+
+```rust
+// x | y ~ N(-y / 2, 1 / 2)
+let kernel = HmcGibbs::nuts(&model, &["x"], |rng, _gibbs, hmc| {
+    let e: f64 = rng.sample(StandardNormal);
+    [("x".to_string(), vec![-0.5 * hmc["y"][0] + e * 0.5f64.sqrt()])].into()
+});
+```
+
+These three take the model directly instead of a `ModelPotential`.
+
+### Subsampling: HMCECS
+
+For a likelihood that is a sum over many rows, declare the rows with
+`plate_factor` and let `HmcEcs` evaluate only a subsample per gradient:
+
+```rust
+impl Model for Tall {
+    fn run<R: Real, H: Handler<R>>(&self, h: &mut H) {
+        let mu = h.sample("mu", Normal::new(0.0, 1.0));
+        h.plate_factor("y", self.y.len(), |i| {
+            Normal::new(mu, 1.0).log_prob_data(&self.y[i..i + 1])
+        });
+    }
+}
+
+let reference = [("mu".to_string(), vec![1.0])].into();   // a MAP estimate
+let kernel = HmcEcs::nuts(&model, 100).num_blocks(10).taylor_proxy(&reference, 2);
+```
+
+Always use `taylor_proxy` with a reference near the mode. Without it the
+estimator is so noisy that the posterior width is wrong. The model still works
+unchanged with every other kernel, which see the full sum.
+
 ## Running
 
 ```rust
@@ -103,8 +169,19 @@ let mcmc = MCMC::new(kernel, num_warmup, num_samples)
     .num_chains(4)                         // run on separate threads (rayon)
     .init_strategy(InitStrategy::Uniform { radius: 2.0 })
     .collect_warmup(false)
-    .progress(true);                       // one line per chain per phase
+    .thinning(1)                           // keep every n-th draw
+    .progress(true);                       // live bar on a terminal
 let samples = mcmc.run(seed);
+```
+
+To reuse an adapted sampler, keep the checkpoint:
+
+```rust
+let (first, checkpoint) = mcmc.run_with_checkpoint(seed);
+let (more, checkpoint) = mcmc.resume(checkpoint);   // num_samples more, no new warmup
+
+let adapted = mcmc.warmup(seed);                    // or adapt once ...
+let (a, _) = mcmc.resume(adapted.clone());          // ... and sample from it repeatedly
 ```
 
 Chains are seeded from `seed` with independent Xoshiro256++ streams, so runs
@@ -143,6 +220,9 @@ samples.get("tau").scalar_mean();          // for length-1 sites
 samples.extra("accept_prob");              // per-iteration kernel diagnostics
 samples.num_divergences();
 samples.print_summary();
+
+samples.save("fit.json")?;                 // ArviZ-layout JSON
+let again = Samples::load("fit.json")?;    // exact round trip
 ```
 
 Kernel diagnostics available through `extra`: `accept_prob`, `step_size`,
