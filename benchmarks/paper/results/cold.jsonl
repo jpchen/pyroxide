@@ -1,0 +1,8 @@
+{"exp": "cold", "system": "pyroxide", "what": "run", "seconds": 0.0205}
+{"exp": "cold", "system": "numpyro", "what": "run", "seconds": 2.4283}
+{"exp": "cold", "system": "stan (cmdstanpy)", "what": "run", "seconds": 0.59}
+{"exp": "cold", "system": "stan (binary)", "what": "run", "seconds": 0.0357}
+{"exp": "cold", "system": "pyroxide", "what": "rebuild (fat LTO, as shipped)", "seconds": 7.42}
+{"exp": "cold", "system": "pyroxide", "what": "rebuild (no LTO)", "seconds": 0.36}
+{"exp": "cold", "system": "pyroxide", "what": "run (no LTO build)", "seconds": 0.0251}
+{"exp": "cold", "system": "stan", "what": "rebuild", "seconds": 2.45}

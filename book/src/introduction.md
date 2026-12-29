@@ -11,7 +11,7 @@ JAX:
 
 * a Stan-style reverse-mode autodiff tape, with one tape node per distribution
   site regardless of plate size;
-* 22 distributions with analytic gradients, checked against SciPy and finite
+* 25 distributions with analytic gradients, checked against SciPy and finite
   differences;
 * Pyro-style effect handlers, so the same model code is traced, differentiated,
   and used for predictive simulation;
@@ -59,7 +59,7 @@ samples.print_summary();
 
 ## Status
 
-Seven MCMC kernels, SVI with autoguides and minibatching, 22 distributions,
+Seven MCMC kernels, SVI with autoguides and minibatching, 25 distributions,
 the model layer and predictive simulation are implemented and tested (unit
 tests, end-to-end posterior tests ported from NumPyro, doctests). Not yet
 available: discrete latent enumeration, a broadcasting shape system, GPU

@@ -10,7 +10,7 @@
 
 use std::time::Instant;
 
-use pyroxide::ad::{matvec_const, Real};
+use pyroxide::ad::Real;
 use pyroxide::diagnostics::effective_sample_size;
 use pyroxide::dist::*;
 use pyroxide::infer::*;
@@ -38,8 +38,13 @@ struct LogReg {
 impl Model for LogReg {
     fn run<R: Real, H: Handler<R>>(&self, h: &mut H) {
         let coefs = h.sample_vec("coefs", Normal::new(0.0, 1.0).expand(self.d));
-        let logits = matvec_const(&self.x, self.n, self.d, &coefs);
-        h.observe("obs", Bernoulli::logits(&logits), &self.y);
+        // the whole regression as one tape node (cf. Stan's bernoulli_logit_glm)
+        debug_assert_eq!(self.x.len(), self.n * self.d);
+        h.observe(
+            "obs",
+            BernoulliLogitGlm::new(&self.x, self.d, R::zero(), &coefs),
+            &self.y,
+        );
     }
 }
 

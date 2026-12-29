@@ -31,7 +31,7 @@ beyond `rand`, `rayon` and `rustfft`.
 * **Benchmarks**: [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md) — pyroxide vs
   NumPyro on the same models. On an M4 Max, single chain, float64, 1000 warmup +
   1000 samples: NUTS is 10–68× faster than NumPyro's compiled sampler on eight
-  schools, Neal's funnel, baseball and a 100-d Gaussian (same ESS), 1.5–1.9× faster
+  schools, Neal's funnel, baseball and a 100-d Gaussian (same ESS), 1.9–2.8× faster
   on logistic regression (1000 rows) and a 2000-row hierarchical regression;
   Metropolis–Hastings is 2–40× faster; MAMS is 12–350× faster than numpyro's
   contrib port on small models and Barker MH 2–46×. The warmup adaptation is a
@@ -96,7 +96,7 @@ let samples = MCMC::new(HmcKernel::nuts(banana), 1000, 2000).run(1);
 | module | contents |
 |---|---|
 | `ad` | thread-local flat tape, `Real` trait for `f64` / `Var`, n-ary nodes with analytic partials |
-| `dist` | Normal, LogNormal, HalfNormal, Cauchy, HalfCauchy, StudentT, Uniform, Exponential, Gamma, InverseGamma, Beta, Pareto, Laplace, ImproperUniform, Bernoulli, Binomial, Poisson, Categorical, Dirichlet, MultivariateNormal, LKJCholesky, `Ordered<D>` |
+| `dist` | Normal, LogNormal, HalfNormal, Cauchy, HalfCauchy, StudentT, Uniform, Exponential, Gamma, InverseGamma, Beta, Pareto, Laplace, ImproperUniform, Bernoulli, Binomial, Poisson, Categorical, Dirichlet, MultivariateNormal, LKJCholesky, `Ordered<D>`; fused GLM likelihoods `BernoulliLogitGlm`, `PoissonLogGlm`, `NormalIdGlm` |
 | `model` | `Model` / `Handler` traits, constraint transforms (positive, interval, simplex, ordered, correlation Cholesky), layout discovery, log-density / tracing / postprocessing handlers, `Predictive` |
 | `infer` | `Potential`; kernels `HmcKernel` (NUTS + HMC), `MAMS` (adjusted microcanonical), `BarkerMH`, `AIES` / `ESS` (ensemble), `MetropolisHastings`; warmup adaptation; `MCMC` driver with parallel chains; `Samples` |
 | `infer::svi` | `SVI` with the reparameterized ELBO, `AutoDelta` / `AutoDiagonalNormal` / `AutoMultivariateNormal`, `Adam` / `ClippedAdam` / `Sgd`, minibatching via `push_scale` + `subsample` |
@@ -121,9 +121,20 @@ runs six models (100-d Gaussian, eight schools, Neal's funnel, baseball partial
 pooling, logistic regression, hierarchical regression) under NUTS, HMC and MH in
 both libraries and writes `benchmarks/RESULTS.md`.
 
+### Paper experiments
+
+```
+benchmarks/paper/run_paper.sh <python-with-numpyro-and-cmdstanpy>
+```
+
+runs the three-way comparison against NumPyro and Stan (single fits, a data-size
+sweep, a tape ablation, simulation-based calibration, leave-future-out
+cross-validation, cold start, and an ODE model) and writes JSON records to
+`benchmarks/paper/results/`. The pyroxide side is `examples/paper.rs`.
+
 ## Status
 
-Seven MCMC kernels, SVI with autoguides and minibatching, 22 distributions, the
+Seven MCMC kernels, SVI with autoguides and minibatching, 25 distributions, the
 model layer and predictive simulation are implemented and tested. Not yet:
 discrete latent enumeration, a broadcasting shape system, GPU. See
 `docs/PARITY.md` for the feature-by-feature status against NumPyro and the

@@ -1,0 +1,15 @@
+{"exp": "sweep", "lib": "pyroxide", "n": 10, "d": 10, "grad_us": 0.398, "time_s": 0.0051, "us_per_leapfrog": 0.636}
+{"exp": "sweep", "lib": "pyroxide", "n": 100, "d": 10, "grad_us": 1.503, "time_s": 0.0156, "us_per_leapfrog": 2.123}
+{"exp": "sweep", "lib": "pyroxide", "n": 1000, "d": 10, "grad_us": 12.256, "time_s": 0.1269, "us_per_leapfrog": 18.777}
+{"exp": "sweep", "lib": "pyroxide", "n": 10000, "d": 10, "grad_us": 122.791, "time_s": 1.3037, "us_per_leapfrog": 188.603}
+{"exp": "sweep", "lib": "pyroxide", "n": 100000, "d": 10, "grad_us": 1224.309, "time_s": 13.0213, "us_per_leapfrog": 1895.939}
+{"exp": "sweep", "lib": "numpyro", "n": 10, "d": 10, "first_s": 1.7818, "time_s": 0.639, "us_per_leapfrog": 83.338}
+{"exp": "sweep", "lib": "numpyro", "n": 100, "d": 10, "first_s": 1.0417, "time_s": 0.6464, "us_per_leapfrog": 89.635}
+{"exp": "sweep", "lib": "numpyro", "n": 1000, "d": 10, "first_s": 1.0585, "time_s": 0.7307, "us_per_leapfrog": 106.984}
+{"exp": "sweep", "lib": "numpyro", "n": 10000, "d": 10, "first_s": 1.7305, "time_s": 1.3246, "us_per_leapfrog": 195.714}
+{"exp": "sweep", "lib": "numpyro", "n": 100000, "d": 10, "first_s": 4.2547, "time_s": 4.0713, "us_per_leapfrog": 554.595}
+{"exp": "sweep", "lib": "stan", "n": 10, "d": 10, "time_s": 0.0338, "stan_s": 0.015, "us_per_leapfrog": 1.934}
+{"exp": "sweep", "lib": "stan", "n": 100, "d": 10, "time_s": 0.0384, "stan_s": 0.021, "us_per_leapfrog": 2.858}
+{"exp": "sweep", "lib": "stan", "n": 1000, "d": 10, "time_s": 0.1098, "stan_s": 0.084, "us_per_leapfrog": 12.495}
+{"exp": "sweep", "lib": "stan", "n": 10000, "d": 10, "time_s": 0.8859, "stan_s": 0.79, "us_per_leapfrog": 116.726}
+{"exp": "sweep", "lib": "stan", "n": 100000, "d": 10, "time_s": 8.2079, "stan_s": 7.413, "us_per_leapfrog": 1151.802}

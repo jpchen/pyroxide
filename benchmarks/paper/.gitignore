@@ -1,0 +1,5 @@
+data/
+results/*.log
+stan/*
+!stan/*.stan
+__pycache__/

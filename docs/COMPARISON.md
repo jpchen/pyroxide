@@ -154,10 +154,10 @@ AD system to find the efficient form.
 
 | | pyroxide | NumPyro | Pyro | Stan |
 |---|---|---|---|---|
-| Startup cost per model | none | XLA compile, ~0.3–2 s (cached per shape) | none (eager) | C++ compile, ~30–60 s (cached per file) |
+| Startup cost per model | none | XLA compile, ~0.3–2 s (cached per shape) | none (eager) | C++ compile, ~2.5–4 s measured on an M4 Max with CmdStan 2.40 (cached per file; longer on older machines) |
 | Per-gradient overhead | Rust tape, no interpreter | fused XLA kernel | Python/ATen dispatch per op | C++ tape |
 | Small models (≤ ~100 params) | fastest of the four | dominated by dispatch/compile | slowest | fast |
-| Large / wide models | competitive (1.5–1.9× NumPyro on 1000–2000 row regressions) | scales best on CPU vector ops, best on GPU | moderate | good |
+| Large / wide models | competitive (1.9–2.8× NumPyro on 1000–2000 row regressions; NumPyro ahead past ~10⁴ rows) | scales best on CPU vector ops, best on GPU | moderate | good |
 | GPU / TPU | ✖ out of scope | ✅ | ✅ | 🟡 limited (OpenCL for some GLMs) |
 | float32 | ⬜ P1 | ✅ | ✅ | ✖ (double only) |
 | Parallel chains | rayon threads, shared model, no process overhead | `pmap` devices or vectorized | processes | processes |
@@ -172,8 +172,8 @@ Measured on an M4 Max, single chain, float64, 1000 warmup + 1000 samples
 | Neal's funnel | 66.1× | 355× | 45.8× | 41.6× |
 | baseball | 15.7× | 12.1× | 30.7× | 16.1× |
 | 100-d Gaussian | 10.2× | 128× | 9.4× | 15.4× |
-| hierarchical regression (2000 rows) | 1.9× | 1.1× | 3.1× | 2.9× |
-| logistic regression (1000 rows) | 1.5× | 1.9× | 1.9× | 1.7× |
+| hierarchical regression (2000 rows) | 1.9× | 1.2× | 3.2× | 3.1× |
+| logistic regression (1000 rows, `BernoulliLogitGlm`) | 2.8× | 4.9× | 3.7× | 2.1× |
 
 The shape of the result is the point: the advantage is largest where per-step
 overhead dominates (small models, many cheap gradient evaluations) and narrows
@@ -182,8 +182,16 @@ cases are currently *slower* than NumPyro — plain HMC and AIES on the 2000-row
 hierarchical model — because those kernels take many more gradient evaluations
 per sample and pyroxide's tape does not vectorize the per-row work.
 
-No comparable head-to-head against Stan or Pyro has been run; the table above is
-NumPyro only.
+Against Stan (CmdStan 2.40, same machine, same models and sampler settings; see
+`benchmarks/paper/` and `benchmarks/paper/results/`): pyroxide's NUTS gives
+1.1–2.9× the minimum ESS per second on eight schools, the funnel, baseball, the
+100-d Gaussian and the hierarchical regression, and 0.8× on the 1000-row logistic
+regression, where Stan's `bernoulli_logit_glm` is faster per row than
+`BernoulliLogitGlm`. Per leapfrog step on a logistic regression pyroxide is ahead
+up to a few hundred rows and Stan is about 1.6× ahead from 1000 rows up. For
+loops over fits (1000-fit simulation-based calibration of eight schools) pyroxide
+runs 264 fits/s on all cores against 90 for Stan with 12 processes and 4.7 for
+NumPyro with `vmap`. No head-to-head against Pyro has been run.
 
 ---
 
@@ -243,7 +251,7 @@ Beyond the per-row gaps above, the load-bearing omissions:
 2. **No GPU.** Explicitly out of scope (DESIGN §12).
 3. **No discrete latent variables.** Continuous latents only; discrete sites are
    observe-only. No enumeration, no HMCGibbs, no MixedHMC.
-4. **22 distributions,** against ~100 in NumPyro and Pyro.
+4. **25 distributions,** against ~100 in NumPyro and Pyro.
 5. **No ArviZ / serialization.** Draws live in a `Samples` struct; getting them
    into the standard diagnostic ecosystem means writing the bridge yourself.
 6. **No neural-network integration.** No autodiff interop with a DL framework.

@@ -1,0 +1,7 @@
+{"exp": "ablation", "model": "logreg", "variant": "GLM node", "potential": 712.103372, "tape_nodes": 18, "grad_us": 12.159, "value_us": 9.539}
+{"exp": "ablation", "model": "logreg", "variant": "site nodes + fused predictor", "potential": 712.103372, "tape_nodes": 1017, "grad_us": 27.550, "value_us": 9.946}
+{"exp": "ablation", "model": "logreg", "variant": "site nodes, scalar predictor", "potential": 712.103372, "tape_nodes": 19017, "grad_us": 203.153, "value_us": 10.250}
+{"exp": "ablation", "model": "logreg", "variant": "scalar tape", "potential": 712.103372, "tape_nodes": 23017, "grad_us": 262.167, "value_us": 9.218}
+{"exp": "ablation", "model": "hier", "variant": "site nodes + fused predictor", "potential": 3577.608564, "tape_nodes": 2139, "grad_us": 32.352, "value_us": 12.149}
+{"exp": "ablation", "model": "hier", "variant": "site nodes, scalar predictor", "potential": 3577.608564, "tape_nodes": 4139, "grad_us": 56.912, "value_us": 9.639}
+{"exp": "ablation", "model": "hier", "variant": "scalar tape", "potential": 3577.608564, "tape_nodes": 20139, "grad_us": 252.013, "value_us": 5.858}

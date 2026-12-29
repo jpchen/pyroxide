@@ -1,0 +1,3 @@
+{"exp": "lfo", "lib": "pyroxide", "fits": 150, "seq_s": 5.945, "par_s": 0.747, "threads": 16, "elpd": -114.380}
+{"exp": "lfo", "lib": "stan", "fits": 150, "seq_s": 12.03, "seq_stan_s": 9.54, "par_s": 1.96, "threads": 12, "elpd": -114.461}
+{"exp": "lfo", "lib": "numpyro", "fits": 150, "naive_s": 145.33, "masked_s": 67.61, "elpd": -114.521, "elpd_masked": -114.561}
