@@ -2,7 +2,7 @@
 # Run every experiment in the paper, one at a time, and write JSON lines to
 # benchmarks/paper/results/.
 #
-#   benchmarks/paper/run_paper.sh <python-with-numpyro-cmdstanpy>
+#   benchmarks/paper/run_paper.sh <python-with-numpyro-cmdstanpy-nutpie-bridgestan>
 set -uo pipefail
 PY=${1:-python}
 cd "$(dirname "$0")/../.."
@@ -24,6 +24,8 @@ for m in gauss eight_schools funnel baseball logreg hier; do
   $PY benchmarks/paper/stan_bench.py single --model $m --repeat 5 2>/dev/null | quiet >> $R/single.jsonl
 done
 
+$PY benchmarks/paper/nutpie_bench.py single --repeat 5 2>/dev/null | quiet > $R/nutpie.jsonl
+
 # E2: logistic regression sweep
 : > $R/sweep.jsonl
 $PAPER sweep >> $R/sweep.jsonl
@@ -41,6 +43,8 @@ $PAPER sbc 10000 >> $R/sbc.jsonl
 for t in 1 2 4 8 12; do RAYON_NUM_THREADS=$t $PAPER sbc 2000 >> $R/sbc_scaling.jsonl; done
 $PY benchmarks/paper/stan_bench.py sbc --n 1000 2>/dev/null | quiet >> $R/sbc.jsonl
 $PY benchmarks/paper/numpyro_paper.py sbc --n 1000 2>/dev/null | quiet >> $R/sbc.jsonl
+
+$PY benchmarks/paper/nutpie_bench.py sbc --n 1000 2>/dev/null | quiet > $R/nutpie_sbc.jsonl
 
 # E4b: leave-future-out cross-validation
 : > $R/lfo.jsonl
