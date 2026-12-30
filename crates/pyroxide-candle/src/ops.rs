@@ -4,7 +4,10 @@
 //! on the tensor's device, with one exception: [`mvn_log_prob`] factors the
 //! covariance on the host (see its documentation).
 
-use candle_core::{DType, Device, Result, Tensor};
+use candle_core::backend::BackendStorage;
+use candle_core::{
+    CpuStorage, CudaStorage, CustomOp2, DType, Device, Layout, MetalStorage, Result, Shape, Tensor,
+};
 
 /// `0.5 * ln(2 pi)`.
 pub const HALF_LN_2PI: f64 = 0.918_938_533_204_672_8;
@@ -143,4 +146,114 @@ pub fn mvn_log_prob(resid: &Tensor, cov: &Tensor) -> Result<Tensor> {
     let d_cov = ((cov - cov.detach())? * g_cov)?.sum_all()?;
     let d_resid = ((resid - resid.detach())? * g_resid)?.sum_all()?;
     (d_cov + d_resid)? + value
+}
+
+/// A constant design matrix prepared for repeated products with a parameter.
+///
+/// `x.matmul(beta)` works, but candle's backward pass for it is wasteful when
+/// `x` is data: it forms the `n x d` gradient with respect to `x` and copies a
+/// transposed `x` on every call. `Design` stores a contiguous transpose once
+/// and its products back-propagate only into the parameter, as `x^T g`. The
+/// cost is a second copy of the matrix on the device.
+#[derive(Clone, Debug)]
+pub struct Design {
+    x: Tensor,
+    xt: Tensor,
+}
+
+impl Design {
+    /// Prepare the `n x d` matrix `x`.
+    pub fn new(x: &Tensor) -> Result<Self> {
+        if x.rank() != 2 {
+            candle_core::bail!("Design expects a matrix, got shape {:?}", x.dims());
+        }
+        Ok(Design {
+            x: x.detach().contiguous()?,
+            xt: x.detach().t()?.contiguous()?,
+        })
+    }
+
+    /// The matrix itself.
+    pub fn matrix(&self) -> &Tensor {
+        &self.x
+    }
+
+    /// `x @ w` for a `d x k` matrix `w`; the result is `n x k`.
+    pub fn matmul(&self, w: &Tensor) -> Result<Tensor> {
+        let d = self.x.dim(1)?;
+        if w.rank() != 2 || w.dim(0)? != d {
+            candle_core::bail!("Design::matmul: expected [{d}, k], got {:?}", w.dims());
+        }
+        self.x
+            .apply_op2(&w.contiguous()?, DesignProduct { xt: self.xt.clone() })
+    }
+
+    /// `x @ beta` for a vector `beta` of length `d`; the result has length `n`.
+    pub fn matvec(&self, beta: &Tensor) -> Result<Tensor> {
+        self.matmul(&beta.unsqueeze(1)?)?.squeeze(1)
+    }
+}
+
+struct DesignProduct {
+    xt: Tensor,
+}
+
+/// The `(batch, rows, columns, inner)` tuple candle's backends expect for
+/// `[rows, inner] @ [inner, columns]`.
+fn product_dims(l1: &Layout, l2: &Layout) -> Result<(usize, usize, usize, usize)> {
+    let (rows, inner) = l1.shape().dims2()?;
+    let (inner2, cols) = l2.shape().dims2()?;
+    if inner != inner2 {
+        candle_core::bail!("design product: inner dimensions {inner} and {inner2} differ");
+    }
+    Ok((1, rows, cols, inner))
+}
+
+impl CustomOp2 for DesignProduct {
+    fn name(&self) -> &'static str {
+        "design-product"
+    }
+
+    fn cpu_fwd(
+        &self,
+        s1: &CpuStorage,
+        l1: &Layout,
+        s2: &CpuStorage,
+        l2: &Layout,
+    ) -> Result<(CpuStorage, Shape)> {
+        let bmnk = product_dims(l1, l2)?;
+        Ok((s1.matmul(s2, bmnk, l1, l2)?, (bmnk.1, bmnk.2).into()))
+    }
+
+    fn cuda_fwd(
+        &self,
+        s1: &CudaStorage,
+        l1: &Layout,
+        s2: &CudaStorage,
+        l2: &Layout,
+    ) -> Result<(CudaStorage, Shape)> {
+        let bmnk = product_dims(l1, l2)?;
+        Ok((s1.matmul(s2, bmnk, l1, l2)?, (bmnk.1, bmnk.2).into()))
+    }
+
+    fn metal_fwd(
+        &self,
+        s1: &MetalStorage,
+        l1: &Layout,
+        s2: &MetalStorage,
+        l2: &Layout,
+    ) -> Result<(MetalStorage, Shape)> {
+        let bmnk = product_dims(l1, l2)?;
+        Ok((s1.matmul(s2, bmnk, l1, l2)?, (bmnk.1, bmnk.2).into()))
+    }
+
+    fn bwd(
+        &self,
+        _x: &Tensor,
+        _w: &Tensor,
+        _res: &Tensor,
+        grad: &Tensor,
+    ) -> Result<(Option<Tensor>, Option<Tensor>)> {
+        Ok((None, Some(self.xt.matmul(grad)?)))
+    }
 }

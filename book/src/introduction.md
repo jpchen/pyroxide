@@ -59,10 +59,11 @@ samples.print_summary();
 
 ## Status
 
-Seven MCMC kernels, SVI with autoguides and minibatching, 25 distributions,
-the model layer and predictive simulation are implemented and tested (unit
-tests, end-to-end posterior tests ported from NumPyro, doctests). Not yet
-available: discrete latent enumeration, a broadcasting shape system, GPU
-execution. See [the comparison with NumPyro, Pyro and Stan](https://github.com/jpchen/pyroxide/blob/main/docs/COMPARISON.md).
+Thirteen MCMC kernels, SVI with autoguides and minibatching, 25 distributions,
+the model layer, predictive simulation, model comparison and discrete latent
+variables (enumeration, Gibbs, mixed HMC) are implemented and tested (unit
+tests, end-to-end posterior tests ported from NumPyro, doctests). GPU
+execution is available for tensor models through the `pyroxide-candle` crate.
+Not yet available: a broadcasting shape system in the scalar layer. See [the comparison with NumPyro, Pyro and Stan](https://github.com/jpchen/pyroxide/blob/main/docs/COMPARISON.md).
 
 pyroxide is Apache-2.0 licensed. Source: <https://github.com/jpchen/pyroxide>.

@@ -160,7 +160,7 @@ AD system to find the efficient form.
 | Per-gradient overhead | Rust tape, no interpreter | fused XLA kernel | Python/ATen dispatch per op | C++ tape |
 | Small models (≤ ~100 params) | fastest of the four | dominated by dispatch/compile | slowest | fast |
 | Large / wide models | competitive (1.9–2.8× NumPyro on 1000–2000 row regressions; NumPyro ahead past ~10⁴ rows) | scales best on CPU vector ops, best on GPU | moderate | good |
-| GPU / TPU | ✖ out of scope | ✅ | ✅ | 🟡 limited (OpenCL for some GLMs) |
+| GPU / TPU | 🟡 tensor models via `pyroxide-candle` (Metal, CUDA); pays past roughly 10⁵ rows | ✅ | ✅ | 🟡 limited (OpenCL for some GLMs) |
 | float32 | ⬜ P1 | ✅ | ✅ | ✖ (double only) |
 | Parallel chains | rayon threads, shared model, no process overhead | `pmap` devices or vectorized | processes | processes |
 | Deployment artifact | a Rust binary or `cdylib`, no runtime | Python + JAX + XLA | Python + PyTorch | a compiled binary + CmdStan |
@@ -250,7 +250,10 @@ Beyond the per-row gaps above, the load-bearing omissions:
 
 1. **No broadcasting / shape algebra.** Models are written over flat vectors.
    Anything that leans on `batch_shape`/`event_shape` has to be rewritten.
-2. **No GPU.** Explicitly out of scope (DESIGN §12).
+2. **GPU is a separate model layer.** `pyroxide-candle` runs tensor models on
+   Metal or CUDA under the same samplers, but a model written for the scalar
+   tape has to be rewritten against tensors, the sampler state stays on the
+   host, and small models are slower there (`docs/GPU.md`).
 3. **Discrete latent variables are limited to finite supports.** They are summed
    out by sequential enumeration or `marginalize`, or sampled by
    `DiscreteHmcGibbs`. There is no variable elimination along chains (HMMs need a

@@ -139,7 +139,10 @@ the model layer, predictive simulation and model comparison (WAIC, PSIS-LOO)
 are implemented and tested. Discrete latent variables are supported by exact
 enumeration (`ModelPotential`, `Handler::marginalize`), by Gibbs within NUTS
 (`DiscreteHmcGibbs`) and by `MixedHmc`. Draws export to JSON that ArviZ reads.
-Not yet: a broadcasting shape system, GPU. See
+GPU execution (Metal, CUDA) is available through the companion crate
+`crates/pyroxide-candle`, which runs the same samplers on tensor models; see
+`docs/GPU.md` for when it pays. Not yet: a broadcasting shape system in the
+scalar layer. See
 `docs/PARITY.md` for the feature-by-feature status against NumPyro and the
 roadmap in `docs/DESIGN.md`.
 

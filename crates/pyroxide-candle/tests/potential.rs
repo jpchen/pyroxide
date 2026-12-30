@@ -237,9 +237,57 @@ fn gp_value_matches_the_scalar_multivariate_normal() {
     assert!((p.value(&z) + lp).abs() < 1e-9 * lp.abs());
 }
 
+fn design_agrees_with_matmul(dtype: DType, device: &Device, tol: f64) {
+    let (n, d, k) = (50, 4, 3);
+    let xs: Vec<f64> = (0..n * d).map(|i| (i as f64 * 0.37).sin()).collect();
+    let ws: Vec<f64> = (0..d * k).map(|i| (i as f64 * 0.91).cos()).collect();
+    let x = tensor(&xs, (n, d), dtype, device).unwrap();
+    let design = ops::Design::new(&x).unwrap();
+    // A nonlinear function of the product, so the gradient depends on it.
+    let run = |use_design: bool| {
+        let w = candle_core::Var::from_tensor(&tensor(&ws, (d, k), dtype, device).unwrap()).unwrap();
+        let prod = if use_design {
+            design.matmul(w.as_tensor()).unwrap()
+        } else {
+            x.matmul(w.as_tensor()).unwrap()
+        };
+        assert_eq!(prod.dims(), [n, k]);
+        let loss = prod.sqr().unwrap().sum_all().unwrap();
+        let grads = loss.backward().unwrap();
+        (
+            ops::to_host(&prod).unwrap(),
+            ops::to_host(grads.get(w.as_tensor()).unwrap()).unwrap(),
+        )
+    };
+    let (p1, g1) = run(true);
+    let (p2, g2) = run(false);
+    for (a, b) in p1.iter().zip(&p2).chain(g1.iter().zip(&g2)) {
+        assert!((a - b).abs() < tol * b.abs().max(1.0), "{a} vs {b}");
+    }
+    // The vector form.
+    let beta = tensor(&ws[..d], d, dtype, device).unwrap();
+    let v1 = ops::to_host(&design.matvec(&beta).unwrap()).unwrap();
+    let v2 = ops::to_host(&x.matmul(&beta.unsqueeze(1).unwrap()).unwrap()).unwrap();
+    assert_eq!(v1.len(), n);
+    for (a, b) in v1.iter().zip(&v2) {
+        assert!((a - b).abs() < tol * b.abs().max(1.0));
+    }
+}
+
+#[test]
+fn design_product_matches_matmul_in_value_and_gradient() {
+    design_agrees_with_matmul(DType::F64, &Device::Cpu, 1e-12);
+    design_agrees_with_matmul(DType::F32, &Device::Cpu, 1e-5);
+}
+
 #[cfg(feature = "metal")]
 mod metal {
     use super::*;
+
+    #[test]
+    fn design_product_on_metal() {
+        design_agrees_with_matmul(DType::F32, &Device::new_metal(0).unwrap(), 1e-4);
+    }
 
     #[test]
     fn metal_matches_cpu_to_single_precision() {

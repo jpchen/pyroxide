@@ -13,6 +13,9 @@
 //!
 //! * [`CandlePotential`] wraps a closure from the unconstrained vector to the
 //!   log density.
+//! * [`TensorModel`] is a model written against tensors, with [`dist`]
+//!   supplying the distributions; [`TensorModelPotential`] turns one into a
+//!   potential with constraint transforms and named, constrained output.
 //! * [`ops`] has the tensor functions models need and candle lacks.
 //!
 //! Enable the `metal` or `cuda` feature for a GPU device. Metal computes in
@@ -20,8 +23,18 @@
 
 #![warn(missing_docs, rustdoc::broken_intra_doc_links)]
 
+pub mod dist;
+mod model;
 pub mod ops;
 mod potential;
 
 pub use candle_core;
+pub use model::{Site, TensorHandler, TensorModel, TensorModelPotential};
 pub use potential::{default_dtype, CandlePotential};
+
+/// Everything needed to write a tensor model and build its potential.
+pub mod prelude {
+    pub use crate::dist::*;
+    pub use crate::ops::{tensor, Design};
+    pub use crate::{default_dtype, CandlePotential, TensorHandler, TensorModel, TensorModelPotential};
+}

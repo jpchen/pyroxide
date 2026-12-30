@@ -120,7 +120,7 @@ for how it maps onto pyroxide's handler model without coroutines.
 
 | NumPyro | pyroxide |
 |---|---|
-| GPU / TPU | ✖ (see DESIGN §12 for the tensor-backend discussion) |
+| GPU / TPU | 🟡 `pyroxide-candle`: tensor models on Metal and CUDA through the `Potential` seam; sampler state stays on the host, no batched chains yet (see `docs/GPU.md`) |
 | float32 | ⬜ P1 (`Real for f32`) |
 | pickling / serialization of samples | ✅ JSON: `Samples::save` / `load` (bit-exact round trip) |
 | documentation site | 🟡 book builds; Pages needs a public repo |
