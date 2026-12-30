@@ -14,7 +14,7 @@ categories = ["science", "mathematics"]
 exclude = ["benchmarks/", "book/", ".github/", "docs/", "tutorials/"]
 
 [workspace]
-members = [".", "tutorials"]
+members = [".", "tutorials", "crates/pyroxide-candle"]
 
 [dependencies]
 rand = "0.9"

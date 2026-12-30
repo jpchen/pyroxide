@@ -1,0 +1,22 @@
+[package]
+name = "pyroxide-candle"
+version = "0.1.0"
+edition = "2021"
+description = "Tensor potentials for pyroxide: run its samplers on CPU, Metal or CUDA through candle."
+license = "Apache-2.0"
+repository = "https://github.com/jpchen/pyroxide"
+
+[features]
+default = []
+metal = ["candle-core/metal"]
+cuda = ["candle-core/cuda"]
+accelerate = ["candle-core/accelerate"]
+
+[dependencies]
+pyroxide = { path = "../..", version = "0.1.0" }
+candle-core = "0.11"
+rand = "0.9"
+
+[dev-dependencies]
+rand_xoshiro = "0.7"
+rand_distr = "0.5"
