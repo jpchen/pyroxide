@@ -102,8 +102,8 @@ fn standardize(x: &Tensor, loc: &Arg, scale: &Tensor) -> Result<Tensor> {
 }
 
 macro_rules! two_params {
-    ($(#[$doc:meta])* $name:ident, $a:ident, $b:ident) => {
-        $(#[$doc])*
+    ($name:ident, $a:ident, $b:ident, $doc:literal) => {
+        #[doc = $doc]
         #[derive(Clone, Debug)]
         pub struct $name {
             $a: Arg,
@@ -119,8 +119,8 @@ macro_rules! two_params {
 }
 
 macro_rules! one_param {
-    ($(#[$doc:meta])* $name:ident, $a:ident) => {
-        $(#[$doc])*
+    ($name:ident, $a:ident, $doc:literal) => {
+        #[doc = $doc]
         #[derive(Clone, Debug)]
         pub struct $name {
             $a: Arg,
@@ -134,10 +134,7 @@ macro_rules! one_param {
     };
 }
 
-two_params!(
-    /// Normal distribution.
-    Normal, loc, scale
-);
+two_params!(Normal, loc, scale, "Normal distribution.");
 impl TensorDist for Normal {
     fn log_prob(&self, x: &Tensor) -> Result<Tensor> {
         let scale = self.scale.on(x)?;
@@ -146,10 +143,7 @@ impl TensorDist for Normal {
     }
 }
 
-one_param!(
-    /// Half-normal distribution on `x > 0`.
-    HalfNormal, scale
-);
+one_param!(HalfNormal, scale, "Half-normal distribution on `x > 0`.");
 impl TensorDist for HalfNormal {
     fn log_prob(&self, x: &Tensor) -> Result<Tensor> {
         let scale = self.scale.on(x)?;
@@ -164,8 +158,10 @@ impl TensorDist for HalfNormal {
 }
 
 two_params!(
-    /// Log-normal distribution: `ln x` is normal.
-    LogNormal, loc, scale
+    LogNormal,
+    loc,
+    scale,
+    "Log-normal distribution: `ln x` is normal."
 );
 impl TensorDist for LogNormal {
     fn log_prob(&self, x: &Tensor) -> Result<Tensor> {
@@ -189,20 +185,14 @@ fn cauchy_log_prob(x: &Tensor, loc: &Arg, scale: &Arg, shift: f64) -> Result<Ten
     body.broadcast_sub(&scale.log()?)? + (shift - std::f64::consts::PI.ln())
 }
 
-two_params!(
-    /// Cauchy distribution.
-    Cauchy, loc, scale
-);
+two_params!(Cauchy, loc, scale, "Cauchy distribution.");
 impl TensorDist for Cauchy {
     fn log_prob(&self, x: &Tensor) -> Result<Tensor> {
         cauchy_log_prob(x, &self.loc, &self.scale, 0.0)
     }
 }
 
-one_param!(
-    /// Half-Cauchy distribution on `x > 0`.
-    HalfCauchy, scale
-);
+one_param!(HalfCauchy, scale, "Half-Cauchy distribution on `x > 0`.");
 impl TensorDist for HalfCauchy {
     fn log_prob(&self, x: &Tensor) -> Result<Tensor> {
         cauchy_log_prob(x, &Arg::Scalar(0.0), &self.scale, std::f64::consts::LN_2)
@@ -246,10 +236,7 @@ impl TensorDist for StudentT {
     }
 }
 
-one_param!(
-    /// Exponential distribution with the given rate.
-    Exponential, rate
-);
+one_param!(Exponential, rate, "Exponential distribution with the given rate.");
 impl TensorDist for Exponential {
     fn log_prob(&self, x: &Tensor) -> Result<Tensor> {
         let rate = self.rate.on(x)?;
@@ -261,8 +248,10 @@ impl TensorDist for Exponential {
 }
 
 two_params!(
-    /// Gamma distribution with shape `concentration` and `rate`.
-    Gamma, concentration, rate
+    Gamma,
+    concentration,
+    rate,
+    "Gamma distribution with shape `concentration` and `rate`."
 );
 impl TensorDist for Gamma {
     fn log_prob(&self, x: &Tensor) -> Result<Tensor> {
@@ -277,10 +266,7 @@ impl TensorDist for Gamma {
     }
 }
 
-two_params!(
-    /// Beta distribution on the unit interval.
-    Beta, alpha, beta
-);
+two_params!(Beta, alpha, beta, "Beta distribution on the unit interval.");
 impl TensorDist for Beta {
     fn log_prob(&self, x: &Tensor) -> Result<Tensor> {
         let a = self.alpha.on(x)?;
