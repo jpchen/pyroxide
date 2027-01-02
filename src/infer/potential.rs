@@ -38,6 +38,37 @@ pub trait Potential: Send + Sync {
     /// Potential energy and its gradient at `z`.
     fn value_and_grad(&self, z: &[f64], grad: &mut [f64]) -> f64;
 
+    /// Potential energies of several states, stored row by row in `z`. The
+    /// default evaluates them one at a time; potentials that run on a
+    /// parallel device should override it.
+    fn value_batch(&self, z: &[f64], values: &mut [f64]) {
+        let d = self.dim();
+        for (i, v) in values.iter_mut().enumerate() {
+            *v = self.value(&z[i * d..(i + 1) * d]);
+        }
+    }
+
+    /// Potential energies and gradients of several states, stored row by row.
+    fn value_and_grad_batch(&self, z: &[f64], values: &mut [f64], grads: &mut [f64]) {
+        let d = self.dim();
+        for (i, v) in values.iter_mut().enumerate() {
+            let row = i * d..(i + 1) * d;
+            *v = self.value_and_grad(&z[row.clone()], &mut grads[row]);
+        }
+    }
+
+    /// Whether chains must run concurrently, each on its own thread, because
+    /// the potential gathers their requests (see [`Batched`](super::Batched)).
+    fn coordinates_chains(&self) -> bool {
+        false
+    }
+
+    /// Called by the driver on a chain's thread before it uses the potential.
+    fn chain_started(&self, _chain: usize) {}
+
+    /// Called by the driver on the same thread when the chain is done.
+    fn chain_finished(&self, _chain: usize) {}
+
     /// Map an unconstrained state to named, constrained values. The default
     /// exposes the raw vector under the single name `"z"`.
     fn postprocess(&self, z: &[f64]) -> Vec<(String, Vec<f64>)> {
@@ -72,6 +103,21 @@ impl<P: Potential + ?Sized> Potential for &P {
     fn value_and_grad(&self, z: &[f64], grad: &mut [f64]) -> f64 {
         (**self).value_and_grad(z, grad)
     }
+    fn value_batch(&self, z: &[f64], values: &mut [f64]) {
+        (**self).value_batch(z, values)
+    }
+    fn value_and_grad_batch(&self, z: &[f64], values: &mut [f64], grads: &mut [f64]) {
+        (**self).value_and_grad_batch(z, values, grads)
+    }
+    fn coordinates_chains(&self) -> bool {
+        (**self).coordinates_chains()
+    }
+    fn chain_started(&self, chain: usize) {
+        (**self).chain_started(chain)
+    }
+    fn chain_finished(&self, chain: usize) {
+        (**self).chain_finished(chain)
+    }
     fn postprocess(&self, z: &[f64]) -> Vec<(String, Vec<f64>)> {
         (**self).postprocess(z)
     }
@@ -92,6 +138,21 @@ impl<P: Potential + ?Sized> Potential for std::sync::Arc<P> {
     }
     fn value_and_grad(&self, z: &[f64], grad: &mut [f64]) -> f64 {
         (**self).value_and_grad(z, grad)
+    }
+    fn value_batch(&self, z: &[f64], values: &mut [f64]) {
+        (**self).value_batch(z, values)
+    }
+    fn value_and_grad_batch(&self, z: &[f64], values: &mut [f64], grads: &mut [f64]) {
+        (**self).value_and_grad_batch(z, values, grads)
+    }
+    fn coordinates_chains(&self) -> bool {
+        (**self).coordinates_chains()
+    }
+    fn chain_started(&self, chain: usize) {
+        (**self).chain_started(chain)
+    }
+    fn chain_finished(&self, chain: usize) {
+        (**self).chain_finished(chain)
     }
     fn postprocess(&self, z: &[f64]) -> Vec<(String, Vec<f64>)> {
         (**self).postprocess(z)

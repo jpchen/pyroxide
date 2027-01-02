@@ -90,8 +90,8 @@ pub mod prelude {
     pub use crate::dist::*;
     pub use crate::infer::svi::subsample;
     pub use crate::infer::{
-        to_arviz_json, Adam, AutoDelta, AutoDiagonalNormal, AutoMultivariateNormal, BarkerMH, ChainRng,
-        Checkpoint, DiscreteHmcGibbs, FnPotential, HmcEcs, HmcGibbs, HmcKernel, InitStrategy,
+        to_arviz_json, Adam, AutoDelta, AutoDiagonalNormal, AutoMultivariateNormal, BarkerMH, Batched,
+        ChainRng, Checkpoint, DiscreteHmcGibbs, FnPotential, HmcEcs, HmcGibbs, HmcKernel, InitStrategy,
         MetropolisHastings, MixedHmc, ModelPotential, Potential, Samples, SiteValues, AIES, ESS, MAMS, MCLMC,
         MCMC, SA, SVI,
     };

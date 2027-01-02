@@ -1,0 +1,40 @@
+{"system":"pyroxide","backend":"gpu","model":"logreg","n":1000,"d":8,"mode":"grad","ms":1.66129,"value":710.664}
+{"system":"pyroxide","backend":"cpu","model":"logreg","n":1000,"d":8,"mode":"grad","ms":0.05196,"value":710.664}
+{"system":"pyroxide","backend":"scalar","model":"logreg","n":1000,"d":8,"mode":"grad","ms":0.01063,"value":710.664}
+{"system": "numpyro", "backend": "mps", "model": "logreg", "n": 1000, "d": 8, "mode": "grad", "async_dispatch": "0", "ms": 0.4232918145135045, "value": 710.6641235351562}
+{"system": "numpyro", "backend": "mps", "model": "logreg", "n": 1000, "d": 8, "mode": "grad", "async_dispatch": "1", "ms": 0.3982295747846365, "value": 710.6641235351562}
+{"system": "numpyro", "backend": "cpu", "model": "logreg", "n": 1000, "d": 8, "mode": "grad", "async_dispatch": "0", "ms": 0.031250063329935074, "value": 710.6641235351562}
+{"system":"pyroxide","backend":"gpu","model":"logreg","n":100000,"d":8,"mode":"grad","ms":2.45858,"value":69950.945}
+{"system":"pyroxide","backend":"cpu","model":"logreg","n":100000,"d":8,"mode":"grad","ms":1.57571,"value":69950.953}
+{"system":"pyroxide","backend":"scalar","model":"logreg","n":100000,"d":8,"mode":"grad","ms":1.02471,"value":69950.953}
+{"system": "numpyro", "backend": "mps", "model": "logreg", "n": 100000, "d": 8, "mode": "grad", "async_dispatch": "0", "ms": 1.467770547606051, "value": 69950.953125}
+{"system": "numpyro", "backend": "mps", "model": "logreg", "n": 100000, "d": 8, "mode": "grad", "async_dispatch": "1", "ms": 1.4099373947829008, "value": 69950.953125}
+{"system": "numpyro", "backend": "cpu", "model": "logreg", "n": 100000, "d": 8, "mode": "grad", "async_dispatch": "0", "ms": 0.3824590239673853, "value": 69950.953125}
+{"system":"pyroxide","backend":"gpu","model":"logreg","n":100000,"d":64,"mode":"grad","ms":2.55346,"value":72485.195}
+{"system":"pyroxide","backend":"cpu","model":"logreg","n":100000,"d":64,"mode":"grad","ms":3.26988,"value":72485.193}
+{"system":"pyroxide","backend":"scalar","model":"logreg","n":100000,"d":64,"mode":"grad","ms":3.92996,"value":72485.193}
+{"system": "numpyro", "backend": "mps", "model": "logreg", "n": 100000, "d": 64, "mode": "grad", "async_dispatch": "0", "ms": 2.306749578565359, "value": 72485.1875}
+{"system": "numpyro", "backend": "mps", "model": "logreg", "n": 100000, "d": 64, "mode": "grad", "async_dispatch": "1", "ms": 2.1467915503308177, "value": 72485.1875}
+{"system": "numpyro", "backend": "cpu", "model": "logreg", "n": 100000, "d": 64, "mode": "grad", "async_dispatch": "0", "ms": 0.6813961081206799, "value": 72485.1953125}
+{"system":"pyroxide","backend":"gpu","model":"logreg","n":500000,"d":64,"mode":"grad","ms":4.98733,"value":362385.219}
+{"system":"pyroxide","backend":"cpu","model":"logreg","n":500000,"d":64,"mode":"grad","ms":15.31458,"value":362385.231}
+{"system":"pyroxide","backend":"scalar","model":"logreg","n":500000,"d":64,"mode":"grad","ms":19.65771,"value":362385.231}
+{"system": "numpyro", "backend": "mps", "model": "logreg", "n": 500000, "d": 64, "mode": "grad", "async_dispatch": "0", "ms": 7.6488954946398735, "value": 362385.21875}
+{"system": "numpyro", "backend": "mps", "model": "logreg", "n": 500000, "d": 64, "mode": "grad", "async_dispatch": "1", "ms": 7.589542074128985, "value": 362385.21875}
+{"system": "numpyro", "backend": "cpu", "model": "logreg", "n": 500000, "d": 64, "mode": "grad", "async_dispatch": "0", "ms": 3.464895999059081, "value": 362385.21875}
+{"system":"pyroxide","backend":"gpu","model":"logreg","n":100000,"d":256,"mode":"grad","ms":2.97792,"value":80158.625}
+{"system":"pyroxide","backend":"cpu","model":"logreg","n":100000,"d":256,"mode":"grad","ms":9.88492,"value":80158.621}
+{"system":"pyroxide","backend":"scalar","model":"logreg","n":100000,"d":256,"mode":"grad","ms":18.13892,"value":80158.621}
+{"system": "numpyro", "backend": "mps", "model": "logreg", "n": 100000, "d": 256, "mode": "grad", "async_dispatch": "0", "ms": 2.819208544678986, "value": 80158.625}
+{"system": "numpyro", "backend": "mps", "model": "logreg", "n": 100000, "d": 256, "mode": "grad", "async_dispatch": "1", "ms": 2.6287499349564314, "value": 80158.625}
+{"system": "numpyro", "backend": "cpu", "model": "logreg", "n": 100000, "d": 256, "mode": "grad", "async_dispatch": "0", "ms": 1.4271041145548224, "value": 80158.625}
+{"system":"pyroxide","backend":"gpu","model":"gp","n":200,"d":1,"mode":"grad","ms":11.84696,"value":228.022}
+{"system":"pyroxide","backend":"cpu","model":"gp","n":200,"d":1,"mode":"grad","ms":9.01983,"value":228.022}
+{"system": "numpyro", "backend": "mps", "model": "gp", "n": 200, "d": 1, "mode": "grad", "async_dispatch": "0", "ms": 1.8452914664521813, "value": 228.02223205566406}
+{"system": "numpyro", "backend": "mps", "model": "gp", "n": 200, "d": 1, "mode": "grad", "async_dispatch": "1", "ms": 1.8235419411212206, "value": 228.02223205566406}
+{"system": "numpyro", "backend": "cpu", "model": "gp", "n": 200, "d": 1, "mode": "grad", "async_dispatch": "0", "ms": 0.4405828658491373, "value": 228.02223205566406}
+{"system":"pyroxide","backend":"gpu","model":"gp","n":1000,"d":1,"mode":"grad","ms":1196.34567,"value":1066.672}
+{"system":"pyroxide","backend":"cpu","model":"gp","n":1000,"d":1,"mode":"grad","ms":1196.69225,"value":1066.672}
+{"system": "numpyro", "backend": "mps", "model": "gp", "n": 1000, "d": 1, "mode": "grad", "async_dispatch": "0", "ms": 16.87933411449194, "value": 1066.6724853515625}
+{"system": "numpyro", "backend": "mps", "model": "gp", "n": 1000, "d": 1, "mode": "grad", "async_dispatch": "1", "ms": 16.860104515217245, "value": 1066.6724853515625}
+{"system": "numpyro", "backend": "cpu", "model": "gp", "n": 1000, "d": 1, "mode": "grad", "async_dispatch": "0", "ms": 6.573291379027069, "value": 1066.6724853515625}

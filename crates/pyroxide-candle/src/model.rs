@@ -7,7 +7,7 @@ use pyroxide::infer::Potential;
 
 use crate::dist::{Support, TensorDist};
 use crate::ops::{log_sigmoid, tensor, to_host};
-use crate::potential::{default_dtype, neg_value, neg_value_and_grad};
+use crate::potential::{default_dtype, device_lock, neg_value, neg_value_and_grad};
 
 /// The effects a tensor model performs. The counterpart of
 /// `pyroxide::model::Handler` with tensor-valued sites that carry a shape.
@@ -69,12 +69,12 @@ pub struct Site {
     pub support: Support,
 }
 
-/// Map unconstrained `u` to the support and return the value with the summed
-/// log Jacobian, if the transform has one.
+/// Map unconstrained `u` to the support and return the value with the
+/// elementwise log Jacobian, if the transform has one.
 fn constrain(u: &Tensor, support: Support) -> Result<(Tensor, Option<Tensor>)> {
     match support {
         Support::Real => Ok((u.clone(), None)),
-        Support::Positive => Ok((u.exp()?, Some(u.sum_all()?))),
+        Support::Positive => Ok((u.exp()?, Some(u.clone()))),
         Support::UnitInterval | Support::Interval(_, _) => {
             let (lo, hi) = match support {
                 Support::Interval(lo, hi) => (lo, hi),
@@ -83,13 +83,27 @@ fn constrain(u: &Tensor, support: Support) -> Result<(Tensor, Option<Tensor>)> {
             let ls = log_sigmoid(u)?;
             let ls_neg = log_sigmoid(&u.neg()?)?;
             let x = ls.exp()?.affine(hi - lo, lo)?;
-            let jac = ((ls + ls_neg)?.sum_all()? + u.elem_count() as f64 * (hi - lo).ln())?;
+            let jac = ((ls + ls_neg)? + (hi - lo).ln())?;
             Ok((x, Some(jac)))
         }
         Support::Discrete => {
             candle_core::bail!("discrete sites can be observed but not sampled in a TensorModel")
         }
     }
+}
+
+fn constrain_host(u: &[f64], support: Support) -> Vec<f64> {
+    let (lo, hi) = match support {
+        Support::Real | Support::Discrete => return u.to_vec(),
+        Support::Positive => return u.iter().map(|v| v.exp()).collect(),
+        Support::UnitInterval => (0.0, 1.0),
+        Support::Interval(lo, hi) => (lo, hi),
+    };
+    u.iter().map(|v| lo + (hi - lo) / (1.0 + (-v).exp())).collect()
+}
+
+fn check<T>(r: Result<T>) -> T {
+    r.unwrap_or_else(|e| panic!("TensorModelPotential: model failed: {e}"))
 }
 
 fn unconstrain_host(x: &[f64], support: Support) -> Vec<f64> {
@@ -108,6 +122,7 @@ struct Layout {
     dtype: DType,
     sites: Vec<Site>,
     dim: usize,
+    deterministics: bool,
 }
 
 impl TensorHandler for Layout {
@@ -136,6 +151,7 @@ impl TensorHandler for Layout {
         Ok(())
     }
     fn deterministic(&mut self, _: &str, _: &Tensor) -> Result<()> {
+        self.deterministics = true;
         Ok(())
     }
     fn device(&self) -> &Device {
@@ -146,10 +162,13 @@ impl TensorHandler for Layout {
     }
 }
 
-/// Evaluates the log joint at an unconstrained vector, optionally recording
-/// constrained site values and pointwise log likelihoods.
+/// Evaluates the log joint at an unconstrained vector, or at one vector per
+/// chain when `z` is a `[chains, dim]` matrix. Can instead record constrained
+/// site values or pointwise log likelihoods.
 struct Eval<'a> {
     z: &'a Tensor,
+    /// Number of chains, if `z` is a batch.
+    batch: Option<usize>,
     offset: usize,
     terms: Vec<Tensor>,
     record: Option<Vec<(String, Tensor)>>,
@@ -160,6 +179,7 @@ impl<'a> Eval<'a> {
     fn new(z: &'a Tensor) -> Self {
         Eval {
             z,
+            batch: (z.rank() == 2).then(|| z.dims()[0]),
             offset: 0,
             terms: Vec::new(),
             record: None,
@@ -167,18 +187,38 @@ impl<'a> Eval<'a> {
         }
     }
 
+    fn dim(&self) -> usize {
+        self.z.dims().last().copied().unwrap_or(0)
+    }
+
+    /// Add a term, summed over everything but the chain dimension.
+    fn push(&mut self, what: &str, term: &Tensor) -> Result<()> {
+        let term = match self.batch {
+            None => term.sum_all()?,
+            Some(c) if term.rank() > 0 && term.dims()[0] == c => {
+                term.reshape((c, term.elem_count() / c))?.sum(1)?
+            }
+            Some(c) => candle_core::bail!(
+                "'{what}': log density of shape {:?} has no leading dimension of {c} chains",
+                term.dims()
+            ),
+        };
+        self.terms.push(term);
+        Ok(())
+    }
+
     fn total(self) -> Result<Tensor> {
-        if self.offset != self.z.elem_count() {
+        if self.offset != self.dim() {
             candle_core::bail!(
                 "model consumed {} unconstrained values but its layout has {}; \
                  sample sites must not depend on latent values",
                 self.offset,
-                self.z.elem_count()
+                self.dim()
             );
         }
         let mut it = self.terms.into_iter();
         let Some(mut acc) = it.next() else {
-            return Tensor::zeros((), self.z.dtype(), self.z.device());
+            return Tensor::zeros(self.batch.unwrap_or(1), self.z.dtype(), self.z.device());
         };
         for t in it {
             acc = (acc + t)?;
@@ -191,33 +231,49 @@ impl TensorHandler for Eval<'_> {
     fn sample<D: TensorDist, S: Into<Shape>>(&mut self, name: &str, dist: D, shape: S) -> Result<Tensor> {
         let shape = shape.into();
         let len = shape.elem_count();
-        if self.offset + len > self.z.elem_count() {
+        if self.offset + len > self.dim() {
             candle_core::bail!("site '{name}' runs past the end of the unconstrained vector");
         }
-        let u = self.z.narrow(0, self.offset, len)?.reshape(shape)?;
+        let u = match self.batch {
+            None => self.z.narrow(0, self.offset, len)?.reshape(shape)?,
+            Some(c) => {
+                // A scalar becomes [chains, 1] so that it broadcasts against
+                // [chains, n] sites.
+                let site: &[usize] = if shape.rank() == 0 { &[1] } else { shape.dims() };
+                let u = self.z.narrow(1, self.offset, len)?.contiguous()?;
+                u.reshape([&[c], site].concat())?
+            }
+        };
         self.offset += len;
         let (x, jac) = constrain(&u, dist.support())?;
-        self.terms.push(dist.log_prob(&x)?.sum_all()?);
-        if let Some(jac) = jac {
-            self.terms.push(jac);
-        }
         if let Some(rec) = &mut self.record {
             rec.push((name.to_string(), x.clone()));
+        } else if self.pointwise.is_none() {
+            for term in dist.log_prob_terms(&x)? {
+                self.push(name, &term)?;
+            }
+            if let Some(jac) = jac {
+                self.push(name, &jac)?;
+            }
         }
         Ok(x)
     }
 
     fn observe<D: TensorDist>(&mut self, name: &str, dist: D, value: &Tensor) -> Result<()> {
-        let lp = dist.log_prob(value)?;
         if let Some(pw) = &mut self.pointwise {
-            pw.push((name.to_string(), lp.clone()));
+            pw.push((name.to_string(), dist.log_prob(value)?));
+        } else if self.record.is_none() {
+            for term in dist.log_prob_terms(value)? {
+                self.push(name, &term)?;
+            }
         }
-        self.terms.push(lp.sum_all()?);
         Ok(())
     }
 
-    fn factor(&mut self, _: &str, log_factor: &Tensor) -> Result<()> {
-        self.terms.push(log_factor.sum_all()?);
+    fn factor(&mut self, name: &str, log_factor: &Tensor) -> Result<()> {
+        if self.pointwise.is_none() && self.record.is_none() {
+            self.push(name, log_factor)?;
+        }
         Ok(())
     }
 
@@ -249,6 +305,8 @@ pub struct TensorModelPotential<'m, M: TensorModel> {
     dtype: DType,
     sites: Vec<Site>,
     dim: usize,
+    deterministics: bool,
+    vectorized: bool,
 }
 
 impl<'m, M: TensorModel> TensorModelPotential<'m, M> {
@@ -270,6 +328,7 @@ impl<'m, M: TensorModel> TensorModelPotential<'m, M> {
             dtype,
             sites: Vec::new(),
             dim: 0,
+            deterministics: false,
         };
         model.run(&mut layout)?;
         let p = Self {
@@ -278,16 +337,60 @@ impl<'m, M: TensorModel> TensorModelPotential<'m, M> {
             dtype,
             sites: layout.sites,
             dim: layout.dim,
+            deterministics: layout.deterministics,
+            vectorized: false,
         };
         let mut grad = vec![0.0; p.dim];
-        neg_value_and_grad(
-            &|z: &Tensor| p.log_joint(z),
-            &vec![0.0; p.dim],
-            &mut grad,
-            dtype,
-            device,
-        )?;
+        p.evaluate(&vec![0.0; p.dim], &[p.dim], &mut [0.0], &mut grad)?;
         Ok(p)
+    }
+
+    /// Evaluate batches of chains in one tensor program.
+    ///
+    /// The model is then run with a leading chain dimension on every latent: a
+    /// site of shape `[a, b]` is returned as `[chains, a, b]` and a scalar as
+    /// `[chains, 1]`. Models built from broadcasting operations,
+    /// [`Design::matvec`](crate::ops::Design::matvec) and the distributions in
+    /// [`dist`](crate::dist) usually work unchanged; code that names
+    /// dimensions by position from the front does not. This method evaluates a
+    /// batch both ways and returns an error if the results differ.
+    ///
+    /// Combine with [`Batched`](pyroxide::infer::Batched) to run chains of a
+    /// gradient kernel together; the ensemble kernels use it directly.
+    pub fn vectorize(mut self) -> Result<Self> {
+        // An unusual batch size, so that it is unlikely to equal a dimension
+        // of the model and broadcast by accident.
+        let (c, d) = (7, self.dim);
+        let z: Vec<f64> = (0..c * d).map(|i| 0.3 * (1.7 * i as f64).sin()).collect();
+        let (mut v1, mut g1) = (vec![0.0; c], vec![0.0; c * d]);
+        let (mut v2, mut g2) = (v1.clone(), g1.clone());
+        for i in 0..c {
+            let row = i * d..(i + 1) * d;
+            self.evaluate(&z[row.clone()], &[d], &mut v1[i..=i], &mut g1[row])?;
+        }
+        self.evaluate(&z, &[c, d], &mut v2, &mut g2)?;
+        let tol = if self.dtype == DType::F64 { 1e-8 } else { 1e-2 };
+        let differ = |a: &[f64], b: &[f64]| {
+            let scale = a.iter().fold(1.0f64, |m, v| m.max(v.abs()));
+            a.iter().zip(b).any(|(x, y)| {
+                // NaN is never close.
+                let close = (x - y).abs() <= tol * scale;
+                x != y && !close
+            })
+        };
+        if differ(&v1, &v2) || differ(&g1, &g2) {
+            candle_core::bail!(
+                "the model gives different results for a batch of chains than for each chain alone; \
+                 check operations that assume a fixed rank or broadcast over the first dimension"
+            );
+        }
+        self.vectorized = true;
+        Ok(self)
+    }
+
+    fn evaluate(&self, z: &[f64], shape: &[usize], values: &mut [f64], grads: &mut [f64]) -> Result<()> {
+        let f = |z: &Tensor| self.log_joint(z);
+        neg_value_and_grad(&f, z, shape, values, grads, self.dtype, &self.device)
     }
 
     /// The latent sites, in layout order.
@@ -313,6 +416,7 @@ impl<'m, M: TensorModel> TensorModelPotential<'m, M> {
 
     /// Constrained site values and deterministics at `z`, in model order.
     pub fn constrained(&self, z: &[f64]) -> Result<Vec<(String, Vec<f64>)>> {
+        let _guard = device_lock(&self.device);
         let z = tensor(z, z.len(), self.dtype, &self.device)?;
         let mut h = Eval::new(&z);
         h.record = Some(Vec::new());
@@ -329,6 +433,7 @@ impl<'m, M: TensorModel> TensorModelPotential<'m, M> {
     /// granularity the site's distribution reports: one entry per element for
     /// univariate families, one per event for multivariate ones.
     pub fn pointwise_log_likelihood(&self, z: &[f64]) -> Result<Vec<(String, Vec<f64>)>> {
+        let _guard = device_lock(&self.device);
         let z = tensor(z, z.len(), self.dtype, &self.device)?;
         let mut h = Eval::new(&z);
         h.pointwise = Some(Vec::new());
@@ -348,18 +453,52 @@ impl<M: TensorModel> Potential for TensorModelPotential<'_, M> {
     }
 
     fn value(&self, z: &[f64]) -> f64 {
-        neg_value(&|z: &Tensor| self.log_joint(z), z, self.dtype, &self.device)
-            .unwrap_or_else(|e| panic!("TensorModelPotential: model failed: {e}"))
+        let (f, mut v) = (|z: &Tensor| self.log_joint(z), [0.0]);
+        check(neg_value(&f, z, &[z.len()], &mut v, self.dtype, &self.device));
+        v[0]
     }
 
     fn value_and_grad(&self, z: &[f64], grad: &mut [f64]) -> f64 {
-        neg_value_and_grad(&|z: &Tensor| self.log_joint(z), z, grad, self.dtype, &self.device)
-            .unwrap_or_else(|e| panic!("TensorModelPotential: model failed: {e}"))
+        let mut v = [0.0];
+        check(self.evaluate(z, &[z.len()], &mut v, grad));
+        v[0]
+    }
+
+    fn value_batch(&self, z: &[f64], values: &mut [f64]) {
+        if self.vectorized {
+            let (f, shape) = (|z: &Tensor| self.log_joint(z), [values.len(), self.dim]);
+            check(neg_value(&f, z, &shape, values, self.dtype, &self.device));
+        } else {
+            let rows = z.chunks_exact(self.dim);
+            values.iter_mut().zip(rows).for_each(|(v, z)| *v = self.value(z));
+        }
+    }
+
+    fn value_and_grad_batch(&self, z: &[f64], values: &mut [f64], grads: &mut [f64]) {
+        if self.vectorized {
+            let shape = [values.len(), self.dim];
+            check(self.evaluate(z, &shape, values, grads));
+        } else {
+            let rows = z.chunks_exact(self.dim).zip(grads.chunks_exact_mut(self.dim));
+            for (v, (z, g)) in values.iter_mut().zip(rows) {
+                *v = self.value_and_grad(z, g);
+            }
+        }
     }
 
     fn postprocess(&self, z: &[f64]) -> Vec<(String, Vec<f64>)> {
-        self.constrained(z)
-            .unwrap_or_else(|e| panic!("TensorModelPotential: model failed: {e}"))
+        if self.deterministics {
+            return check(self.constrained(z));
+        }
+        // Without deterministics the values follow from the site layout, which
+        // avoids a model evaluation per draw.
+        self.sites
+            .iter()
+            .map(|s| {
+                let u = &z[s.offset..s.offset + s.len];
+                (s.name.clone(), constrain_host(u, s.support))
+            })
+            .collect()
     }
 
     fn unconstrain(&self, values: &HashMap<String, Vec<f64>>, default: &[f64]) -> Vec<f64> {

@@ -18,6 +18,7 @@
 
 pub mod adapt;
 pub mod barker;
+pub mod batched;
 pub mod ecs;
 pub mod ensemble;
 pub mod gibbs;
@@ -33,6 +34,7 @@ pub mod svi;
 
 pub use adapt::{AdaptConfig, MassMatrix, WarmupAdapter};
 pub use barker::{BarkerMH, BarkerState};
+pub use batched::Batched;
 pub use ecs::{EcsPotential, HmcEcs, HmcEcsState, Subsample};
 pub use ensemble::{AiesMove, EnsembleState, AIES, ESS};
 pub use gibbs::{

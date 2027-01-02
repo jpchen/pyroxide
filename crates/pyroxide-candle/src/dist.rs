@@ -8,7 +8,7 @@
 
 use candle_core::{DType, Result, Tensor, D};
 
-use crate::ops::{self, lgamma, scalar_like, softplus, HALF_LN_2PI};
+use crate::ops::{self, lgamma, scalar_like, softplus, Design, HALF_LN_2PI};
 
 /// The set a distribution's values live in, which fixes the transform to
 /// unconstrained space.
@@ -69,6 +69,13 @@ pub trait TensorDist {
     /// multivariate ones.
     fn log_prob(&self, x: &Tensor) -> Result<Tensor>;
 
+    /// Terms whose elements add up to the joint log density of `x`. Families
+    /// with a cheaper gradient for the sum than for the elements override it;
+    /// every term keeps the leading chain dimension of a batched evaluation.
+    fn log_prob_terms(&self, x: &Tensor) -> Result<Vec<Tensor>> {
+        Ok(vec![self.log_prob(x)?])
+    }
+
     /// The support of the distribution.
     fn support(&self) -> Support {
         Support::Real
@@ -78,6 +85,9 @@ pub trait TensorDist {
 impl<T: TensorDist + ?Sized> TensorDist for &T {
     fn log_prob(&self, x: &Tensor) -> Result<Tensor> {
         (**self).log_prob(x)
+    }
+    fn log_prob_terms(&self, x: &Tensor) -> Result<Vec<Tensor>> {
+        (**self).log_prob_terms(x)
     }
     fn support(&self) -> Support {
         (**self).support()
@@ -257,8 +267,11 @@ impl TensorDist for Gamma {
     fn log_prob(&self, x: &Tensor) -> Result<Tensor> {
         let a = self.concentration.on(x)?;
         let b = self.rate.on(x)?;
-        let norm = ((&a * b.log()?)? - lgamma(&a)?)?;
-        let body = (x.log()?.broadcast_mul(&(&a - 1.0)?)? - x.broadcast_mul(&b)?)?;
+        let norm = a.broadcast_mul(&b.log()?)?.broadcast_sub(&lgamma(&a)?)?;
+        let body = x
+            .log()?
+            .broadcast_mul(&(&a - 1.0)?)?
+            .broadcast_sub(&x.broadcast_mul(&b)?)?;
         body.broadcast_add(&norm)
     }
     fn support(&self) -> Support {
@@ -271,9 +284,14 @@ impl TensorDist for Beta {
     fn log_prob(&self, x: &Tensor) -> Result<Tensor> {
         let a = self.alpha.on(x)?;
         let b = self.beta.on(x)?;
-        let norm = ((lgamma(&(&a + &b)?)? - lgamma(&a)?)? - lgamma(&b)?)?;
+        let norm = lgamma(&a.broadcast_add(&b)?)?
+            .broadcast_sub(&lgamma(&a)?)?
+            .broadcast_sub(&lgamma(&b)?)?;
         let one_minus = x.affine(-1.0, 1.0)?;
-        let body = (x.log()?.broadcast_mul(&(&a - 1.0)?)? + one_minus.log()?.broadcast_mul(&(&b - 1.0)?)?)?;
+        let body = x
+            .log()?
+            .broadcast_mul(&(&a - 1.0)?)?
+            .broadcast_add(&one_minus.log()?.broadcast_mul(&(&b - 1.0)?)?)?;
         body.broadcast_add(&norm)
     }
     fn support(&self) -> Support {
@@ -326,6 +344,54 @@ impl TensorDist for Bernoulli {
     }
 }
 
+/// Logistic regression likelihood: `Bernoulli::logits(alpha + x beta)` as one
+/// fused site, the counterpart of `pyroxide::dist::BernoulliLogitGlm`.
+///
+/// The joint log density carries the closed-form gradient `x^T (y - p)`, so
+/// the backward pass is one matrix product and not a replay of every
+/// elementwise operation.
+#[derive(Clone, Debug)]
+pub struct BernoulliLogitGlm {
+    x: Design,
+    alpha: Tensor,
+    beta: Tensor,
+}
+impl BernoulliLogitGlm {
+    /// A likelihood for `x` with a scalar intercept and `d` coefficients.
+    pub fn new(x: &Design, alpha: &Tensor, beta: &Tensor) -> Self {
+        Self {
+            x: x.clone(),
+            alpha: alpha.clone(),
+            beta: beta.clone(),
+        }
+    }
+}
+impl TensorDist for BernoulliLogitGlm {
+    fn log_prob(&self, y: &Tensor) -> Result<Tensor> {
+        let eta = self.x.matvec(&self.beta)?.broadcast_add(&self.alpha)?;
+        Bernoulli::logits(eta).log_prob(y)
+    }
+    fn log_prob_terms(&self, y: &Tensor) -> Result<Vec<Tensor>> {
+        let (alpha, beta) = (self.alpha.detach(), self.beta.detach());
+        let eta = self.x.matvec(&beta)?.broadcast_add(&alpha)?;
+        let y = float_like(y, &eta)?;
+        let sp = softplus(&eta)?;
+        let resid = y.broadcast_sub(&(&eta - &sp)?.exp()?)?;
+        let value = (y.broadcast_mul(&eta)? - sp)?;
+        // Zero-valued terms that carry the gradient.
+        let g_beta = self.x.tr_matvec(&resid)?;
+        let g_alpha = resid.sum_keepdim(D::Minus1)?.reshape(alpha.shape())?;
+        Ok(vec![
+            value,
+            ((&self.beta - beta)? * g_beta)?,
+            ((&self.alpha - alpha)? * g_alpha)?,
+        ])
+    }
+    fn support(&self) -> Support {
+        Support::Discrete
+    }
+}
+
 /// Binomial distribution parameterized by log odds.
 #[derive(Clone, Debug)]
 pub struct Binomial {
@@ -350,12 +416,13 @@ impl TensorDist for Binomial {
         let x = float_like(x, &eta)?;
         let n = float_like(&self.total.on(&eta)?, &eta)?;
         // ln C(n, x), a constant of the data.
-        let coef = ((lgamma(&(&n + 1.0)?)?.broadcast_sub(&lgamma(&(&x + 1.0)?)?)?)
-            - lgamma(&(n.broadcast_sub(&x)? + 1.0)?)?)?;
+        let coef = lgamma(&(&n + 1.0)?)?
+            .broadcast_sub(&lgamma(&(&x + 1.0)?)?)?
+            .broadcast_sub(&lgamma(&(n.broadcast_sub(&x)? + 1.0)?)?)?;
         let body = x
             .broadcast_mul(&eta)?
             .broadcast_sub(&n.broadcast_mul(&softplus(&eta)?)?)?;
-        body + coef
+        body.broadcast_add(&coef)
     }
     fn support(&self) -> Support {
         Support::Discrete

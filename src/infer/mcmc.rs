@@ -615,17 +615,47 @@ impl<K: Kernel> MCMC<K> {
                 self.kernel.init_ensemble(zs, self.num_warmup, rng)
             }
         };
-        let states = if self.parallel && rngs.len() > 1 {
-            rngs.par_iter_mut().map(init).collect()
-        } else {
-            rngs.iter_mut().map(init).collect()
-        };
+        let states = self.each_chain(rngs.iter_mut().collect(), |_, rng| init(rng));
         Checkpoint {
             states,
             iterations: 0,
             rngs,
             walkers,
             seed,
+        }
+    }
+
+    /// Apply `f` to every chain, in parallel if enabled, in chain order.
+    fn each_chain<T: Send, R: Send>(&self, items: Vec<T>, f: impl Fn(usize, T) -> R + Sync) -> Vec<R> {
+        /// Tells the potential a chain is done, also when the chain panics.
+        struct Attached<'a>(&'a dyn Potential, usize);
+        impl Drop for Attached<'_> {
+            fn drop(&mut self) {
+                self.0.chain_finished(self.1);
+            }
+        }
+        let p = self.kernel.potential();
+        let coordinated = p.coordinates_chains() && !self.kernel.is_ensemble();
+        let run = |(c, item): (usize, T)| {
+            let _attached = coordinated.then(|| {
+                p.chain_started(c);
+                Attached(p, c)
+            });
+            f(c, item)
+        };
+        let n = items.len();
+        let items: Vec<_> = items.into_iter().enumerate().collect();
+        if !self.parallel || n < 2 {
+            items.into_iter().map(run).collect()
+        } else if coordinated {
+            // Chains block on one another, so each needs its own thread.
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(n)
+                .build()
+                .expect("could not start one thread per chain")
+                .install(|| items.into_par_iter().with_max_len(1).map(run).collect())
+        } else {
+            items.into_par_iter().map(run).collect()
         }
     }
 
@@ -711,22 +741,12 @@ impl<K: Kernel> MCMC<K> {
         let (first, walkers) = (ckpt.iterations, ckpt.walkers);
         let warmup_left = self.num_warmup.saturating_sub(first).min(n);
         let progress = Progress::new(self.progress, ckpt.states.len(), n, warmup_left);
-        let chains: Vec<_> = ckpt
-            .states
-            .iter_mut()
-            .zip(ckpt.rngs.iter_mut())
-            .enumerate()
-            .collect();
-        let run = |(c, (state, rng)): (usize, (&mut K::State, &mut ChainRng))| {
+        let chains: Vec<_> = ckpt.states.iter_mut().zip(ckpt.rngs.iter_mut()).collect();
+        let outputs = self.each_chain(chains, |c, (state, rng)| {
             self.run_chain(c, state, rng, walkers, first, n, collect, &progress)
-        };
-        let outputs: Vec<ChainOutput> = if self.parallel && chains.len() > 1 {
-            chains.into_par_iter().flat_map_iter(run).collect()
-        } else {
-            chains.into_iter().flat_map(run).collect()
-        };
+        });
         ckpt.iterations += n;
-        outputs
+        outputs.into_iter().flatten().collect()
     }
 
     /// Run all chains and return postprocessed samples.

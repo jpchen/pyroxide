@@ -1,8 +1,8 @@
 # GPU support
 
 Status: stages 1 and 2 are implemented in `crates/pyroxide-candle` and tested
-on CPU and Metal. CUDA compiles through the same code path but has not been
-run (no CUDA machine yet). Stages 3 and 4 are not started.
+on CPU and Metal. The `cuda` feature type-checks (against a stub `nvcc`)
+but has never been built or run on a CUDA machine. Stages 3 and 4 are not started.
 
 ## What exists
 
@@ -68,7 +68,7 @@ What this says:
   readbacks. Below about 10^5 rows by 32 columns, or 3 x 10^6 matrix entries,
   use the scalar tape.
 * Chains run on host threads and share one device, so four chains cost 1.4x
-  one chain on the GPU, where on the CPU they are nearly free. Batched chains
+  one chain on the GPU (1.3x on the CPU, on sixteen cores). Batched chains
   (stage 3) are the fix.
 * Not yet compared with NumPyro on a GPU, so the success criterion below is
   open.

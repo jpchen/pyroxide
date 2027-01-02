@@ -8,6 +8,9 @@ use candle_core::backend::BackendStorage;
 use candle_core::{
     CpuStorage, CudaStorage, CustomOp2, DType, Device, Layout, MetalStorage, Result, Shape, Tensor,
 };
+use faer::linalg::solvers::{DenseSolveCore, Solve};
+use faer::{ColRef, MatRef, Side};
+use rayon::prelude::*;
 
 /// `0.5 * ln(2 pi)`.
 pub const HALF_LN_2PI: f64 = 0.918_938_533_204_672_8;
@@ -92,60 +95,98 @@ pub fn lgamma(x: &Tensor) -> Result<Tensor> {
     (main + series)? + HALF_LN_2PI - shift
 }
 
+/// Give `t` extra trailing unit dimensions so a per-chain scalar broadcasts
+/// against a matrix. In a batched evaluation a scalar site is `[chains, 1]`;
+/// multiplying it into an `[n, n]` matrix needs `[chains, 1, 1]`. Outside a
+/// batch the result is a tensor that broadcasts like the scalar.
+pub fn expand_scalar(t: &Tensor) -> Result<Tensor> {
+    t.unsqueeze(t.rank())
+}
+
 /// Log density of a multivariate normal with covariance `cov`, evaluated at
-/// the residual `resid = x - mean`. `resid` has `n` elements and `cov` is
-/// `n x n`; the result is a rank-0 tensor.
+/// the residual `resid = x - mean`. For a residual of shape `[n]` and a
+/// covariance `[n, n]` the result is a rank-0 tensor; with a leading batch
+/// dimension on `cov`, and optionally on `resid`, it has shape `[batch, 1]`.
 ///
 /// candle has no Cholesky factorization, so this function copies `cov` and
-/// `resid` to the host, factors in `f64` there, and returns a tensor whose
-/// value is the log density and whose gradient with respect to `cov` and
-/// `resid` is the analytic one:
+/// `resid` to the host, factors in `f64` there (with `faer`, multithreaded),
+/// and returns a tensor whose value is the log density and whose gradient with
+/// respect to `cov` and `resid` is the analytic one:
 ///
 /// ```text
 /// d/dK = 0.5 (a a^T - K^-1),   d/dr = -a,   a = K^-1 r.
 /// ```
 ///
 /// The kernel matrix and everything upstream of it still run on the device;
-/// the `O(n^3)` factorization does not. If `cov` is not positive definite the
-/// result is `-inf` with zero gradient, which a sampler treats as a rejection.
+/// the `O(n^3)` factorization does not. If a covariance is not positive
+/// definite its result is `-inf` with zero gradient, which a sampler treats as
+/// a rejection.
 pub fn mvn_log_prob(resid: &Tensor, cov: &Tensor) -> Result<Tensor> {
-    let n = resid.elem_count();
-    if cov.dims() != [n, n] {
-        candle_core::bail!(
-            "mvn_log_prob: covariance has shape {:?}, expected [{n}, {n}]",
+    let n = resid.dims().last().copied().unwrap_or(0);
+    let (batch, batched) = match *cov.dims() {
+        [a, b] if a == n && b == n => (1, false),
+        [c, a, b] if a == n && b == n => (c, true),
+        _ => candle_core::bail!(
+            "mvn_log_prob: covariance has shape {:?}, expected [{n}, {n}] or [batch, {n}, {n}]",
             cov.dims()
-        );
-    }
-    let r = to_host(resid)?;
-    let k = to_host(cov)?;
-    let Some(l) = pyroxide::linalg::cholesky(&k, n) else {
-        return scalar_like(f64::NEG_INFINITY, resid);
+        ),
     };
-    let mut tmp = vec![0.0; n];
-    let mut alpha = vec![0.0; n];
-    pyroxide::linalg::solve_lower(&l, n, &r, &mut tmp);
-    pyroxide::linalg::solve_lower_transpose(&l, n, &tmp, &mut alpha);
-    let quad: f64 = r.iter().zip(&alpha).map(|(a, b)| a * b).sum();
-    let logdet: f64 = 2.0 * (0..n).map(|i| l[i * n + i].ln()).sum::<f64>();
-    let value = -0.5 * quad - 0.5 * logdet - n as f64 * HALF_LN_2PI;
-
-    let Some(mut g_cov) = pyroxide::linalg::spd_inverse(&k, n) else {
-        return scalar_like(f64::NEG_INFINITY, resid);
+    let resid = match (batched, resid.rank()) {
+        (false, 1) => resid.unsqueeze(0)?,
+        (true, 1 | 2) => resid.broadcast_as((batch, n))?,
+        _ => candle_core::bail!(
+            "mvn_log_prob: residual {:?} does not match covariance {:?}",
+            resid.dims(),
+            cov.dims()
+        ),
     };
-    for i in 0..n {
-        for j in 0..n {
-            g_cov[i * n + j] = 0.5 * (alpha[i] * alpha[j] - g_cov[i * n + j]);
-        }
-    }
-    let g_resid: Vec<f64> = alpha.iter().map(|a| -a).collect();
+    let (r, k) = (to_host(&resid)?, to_host(cov)?);
+    let mut g_cov = vec![0.0; batch * n * n];
+    let mut g_resid = vec![0.0; batch * n];
+    let values: Vec<f64> = g_cov
+        .par_chunks_mut(n * n)
+        .zip(g_resid.par_chunks_mut(n))
+        .enumerate()
+        .map(|(c, (gk, gr))| mvn_host(&k[c * n * n..(c + 1) * n * n], &r[c * n..(c + 1) * n], gk, gr))
+        .collect();
 
     // value + <K - stop(K), dK> + <r - stop(r), dr>: the two inner products
     // are exactly zero and carry the gradient.
-    let g_cov = tensor(&g_cov, (n, n), cov.dtype(), cov.device())?;
-    let g_resid = tensor(&g_resid, resid.shape(), resid.dtype(), resid.device())?;
-    let d_cov = ((cov - cov.detach())? * g_cov)?.sum_all()?;
-    let d_resid = ((resid - resid.detach())? * g_resid)?.sum_all()?;
-    (d_cov + d_resid)? + value
+    let shape: &[usize] = if batched { &[batch, 1] } else { &[] };
+    let (dtype, device) = (cov.dtype(), cov.device());
+    let g_cov = tensor(&g_cov, cov.shape(), dtype, device)?;
+    let g_resid = tensor(&g_resid, (batch, n), dtype, device)?;
+    let d_cov = ((cov - cov.detach())? * g_cov)?;
+    let d_cov = d_cov.reshape((batch, n * n))?.sum(1)?;
+    let d_resid = ((&resid - resid.detach())? * g_resid)?.sum(1)?;
+    let value = tensor(&values, batch, dtype, device)?;
+    ((d_cov + d_resid)? + value)?.reshape(shape)
+}
+
+/// Value and gradients of one multivariate normal log density, `k` row-major.
+fn mvn_host(k: &[f64], r: &[f64], g_cov: &mut [f64], g_resid: &mut [f64]) -> f64 {
+    let n = r.len();
+    let k = MatRef::from_row_major_slice(k, n, n);
+    let Ok(llt) = k.llt(Side::Lower) else {
+        return f64::NEG_INFINITY;
+    };
+    let alpha = llt.solve(ColRef::from_slice(r));
+    let logdet: f64 = 2.0 * (0..n).map(|i| llt.L()[(i, i)].ln()).sum::<f64>();
+    let quad: f64 = r.iter().enumerate().map(|(i, v)| v * alpha[i]).sum();
+    let value = -0.5 * (quad + logdet) - n as f64 * HALF_LN_2PI;
+    if !value.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    let inv = llt.inverse();
+    for i in 0..n {
+        g_resid[i] = -alpha[i];
+        // The inverse is symmetric, so read it along faer's contiguous columns.
+        let column = inv.col(i);
+        for (j, g) in g_cov[i * n..(i + 1) * n].iter_mut().enumerate() {
+            *g = 0.5 * (alpha[i] * alpha[j] - column[j]);
+        }
+    }
+    value
 }
 
 /// A constant design matrix prepared for repeated products with a parameter.
@@ -184,18 +225,69 @@ impl Design {
         if w.rank() != 2 || w.dim(0)? != d {
             candle_core::bail!("Design::matmul: expected [{d}, k], got {:?}", w.dims());
         }
-        self.x
-            .apply_op2(&w.contiguous()?, DesignProduct { xt: self.xt.clone() })
+        let op = DesignProduct {
+            other: self.xt.clone(),
+            data_first: true,
+        };
+        self.x.apply_op2(&w.contiguous()?, op)
     }
 
-    /// `x @ beta` for a vector `beta` of length `d`; the result has length `n`.
+    /// The linear predictor `x @ beta`. A vector `beta` of length `d` gives a
+    /// vector of length `n`; in a batched evaluation `beta` is `[chains, d]`
+    /// and the result is `[chains, n]`.
     pub fn matvec(&self, beta: &Tensor) -> Result<Tensor> {
-        self.matmul(&beta.unsqueeze(1)?)?.squeeze(1)
+        if beta.rank() == 1 {
+            return self.matmul(&beta.unsqueeze(1)?)?.squeeze(1);
+        }
+        let d = self.x.dim(1)?;
+        if beta.rank() != 2 || beta.dim(1)? != d {
+            candle_core::bail!(
+                "Design::matvec: expected [{d}] or [chains, {d}], got {:?}",
+                beta.dims()
+            );
+        }
+        let op = DesignProduct {
+            other: self.x.clone(),
+            data_first: false,
+        };
+        beta.contiguous()?.apply_op2(&self.xt, op)
+    }
+
+    /// `x^T @ r`, the transpose of [`matvec`](Self::matvec): `[n]` to `[d]`, or
+    /// `[chains, n]` to `[chains, d]`.
+    pub fn tr_matvec(&self, r: &Tensor) -> Result<Tensor> {
+        if r.rank() == 1 {
+            self.xt.matmul(&r.unsqueeze(1)?)?.squeeze(1)
+        } else {
+            rows_times(r, &self.x, &self.xt)
+        }
     }
 }
 
+/// `r @ a` for `r` of shape `[c, n]` and `a` of shape `[n, d]`, given also the
+/// contiguous transpose of `a`.
+///
+/// Metal's matrix-matrix kernel is slow when the dimension summed over is long
+/// (4 ms for `[4, 100000] @ [100000, 64]`, against 0.3 ms for four
+/// matrix-vector products), so there each row is a product of its own.
+fn rows_times(r: &Tensor, a: &Tensor, at: &Tensor) -> Result<Tensor> {
+    let (c, n) = r.dims2()?;
+    if !r.device().is_metal() || n < 1024 {
+        return r.contiguous()?.matmul(a);
+    }
+    let row = |i| {
+        at.matmul(&r.narrow(0, i, 1)?.contiguous()?.reshape((n, 1))?)?
+            .reshape((1, ()))
+    };
+    Tensor::cat(&(0..c).map(row).collect::<Result<Vec<_>>>()?, 0)
+}
+
+/// A product of the data matrix (or its transpose) with a parameter.
 struct DesignProduct {
-    xt: Tensor,
+    /// The transpose of the data operand, used by the backward pass.
+    other: Tensor,
+    /// Whether the data is the left operand.
+    data_first: bool,
 }
 
 /// The `(batch, rows, columns, inner)` tuple candle's backends expect for
@@ -250,10 +342,15 @@ impl CustomOp2 for DesignProduct {
     fn bwd(
         &self,
         _x: &Tensor,
-        _w: &Tensor,
+        w: &Tensor,
         _res: &Tensor,
         grad: &Tensor,
     ) -> Result<(Option<Tensor>, Option<Tensor>)> {
-        Ok((None, Some(self.xt.matmul(grad)?)))
+        if self.data_first {
+            Ok((None, Some(self.other.matmul(&grad.contiguous()?)?)))
+        } else {
+            // `w` is the contiguous transpose of `other`.
+            Ok((Some(rows_times(grad, &self.other, w)?), None))
+        }
     }
 }

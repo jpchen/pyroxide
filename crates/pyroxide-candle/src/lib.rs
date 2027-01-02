@@ -35,6 +35,6 @@ pub use potential::{default_dtype, CandlePotential};
 /// Everything needed to write a tensor model and build its potential.
 pub mod prelude {
     pub use crate::dist::*;
-    pub use crate::ops::{tensor, Design};
+    pub use crate::ops::{expand_scalar, tensor, Design};
     pub use crate::{default_dtype, CandlePotential, TensorHandler, TensorModel, TensorModelPotential};
 }

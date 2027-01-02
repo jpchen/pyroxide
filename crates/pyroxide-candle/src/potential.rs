@@ -1,9 +1,11 @@
 //! A [`Potential`] backed by a candle tensor program.
 
+use std::sync::{Mutex, MutexGuard};
+
 use candle_core::{DType, Device, Result, Tensor, Var};
 use pyroxide::infer::Potential;
 
-use crate::ops::{tensor, to_host, to_scalar};
+use crate::ops::{tensor, to_host};
 
 /// The floating type a device computes in by default: `F32` on Metal, which
 /// has no double precision, and `F64` elsewhere.
@@ -15,46 +17,73 @@ pub fn default_dtype(device: &Device) -> DType {
     }
 }
 
-/// Evaluate `-f(z)` and its gradient. `f` returns the log density; the sum of
-/// its elements is used, so a rank-0 result is not required.
+/// Serializes use of a GPU between chains.
+///
+/// candle's Metal backend crashes when several threads encode work at the same
+/// time. The device runs one evaluation at a time anyway, so a lock around
+/// whole evaluations loses little. The CPU backend needs none.
+pub(crate) fn device_lock(device: &Device) -> Option<MutexGuard<'static, ()>> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    (!device.is_cpu()).then(|| LOCK.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Evaluate `-f(z)` and its gradient for `values.len()` states stored row by
+/// row in `z`, which `f` receives with the given shape. `f` returns log
+/// densities; the elements belonging to each state are summed.
 pub(crate) fn neg_value_and_grad<F>(
     f: &F,
     z: &[f64],
-    grad: &mut [f64],
+    shape: &[usize],
+    values: &mut [f64],
+    grads: &mut [f64],
     dtype: DType,
     device: &Device,
-) -> Result<f64>
+) -> Result<()>
 where
     F: Fn(&Tensor) -> Result<Tensor> + ?Sized,
 {
-    let var = match dtype {
-        DType::F64 => Var::from_slice(z, z.len(), device)?,
-        _ => {
-            let v: Vec<f32> = z.iter().map(|x| *x as f32).collect();
-            Var::from_vec(v, z.len(), device)?
-        }
-    };
-    let lp = f(var.as_tensor())?.sum_all()?;
-    let value = to_scalar(&lp)?;
-    let grads = lp.backward()?;
-    match grads.get(var.as_tensor()) {
-        Some(g) => {
-            for (out, g) in grad.iter_mut().zip(to_host(g)?) {
-                *out = -g;
-            }
-        }
+    let _guard = device_lock(device);
+    let var = Var::from_tensor(&tensor(z, shape, dtype, device)?)?;
+    let n = values.len();
+    let lp = f(var.as_tensor())?;
+    let lp = lp.reshape((n, lp.elem_count() / n))?.sum(1)?;
+    // States do not interact, so the gradient of the sum is every gradient.
+    let store = lp.sum_all()?.backward()?;
+    let g = store.get(var.as_tensor());
+    // One transfer for values and gradients: each readback waits on the device.
+    let host = match g {
+        Some(g) => to_host(&Tensor::cat(&[&lp.detach(), &g.flatten_all()?], 0)?)?,
         // The log density does not depend on z (for example a constant -inf).
-        None => grad.fill(0.0),
+        None => to_host(&lp)?,
+    };
+    let negate = |out: &mut [f64], from: &[f64]| out.iter_mut().zip(from).for_each(|(o, v)| *o = -v);
+    negate(values, &host[..n]);
+    if g.is_some() {
+        negate(grads, &host[n..]);
+    } else {
+        grads.fill(0.0);
     }
-    Ok(-value)
+    Ok(())
 }
 
-pub(crate) fn neg_value<F>(f: &F, z: &[f64], dtype: DType, device: &Device) -> Result<f64>
+/// Evaluate `-f(z)` for `values.len()` states stored row by row in `z`.
+pub(crate) fn neg_value<F>(
+    f: &F,
+    z: &[f64],
+    shape: &[usize],
+    values: &mut [f64],
+    dtype: DType,
+    device: &Device,
+) -> Result<()>
 where
     F: Fn(&Tensor) -> Result<Tensor> + ?Sized,
 {
-    let z = tensor(z, z.len(), dtype, device)?;
-    Ok(-to_scalar(&f(&z)?)?)
+    let _guard = device_lock(device);
+    let lp = f(&tensor(z, shape, dtype, device)?)?;
+    let n = values.len();
+    let lp = to_host(&lp.reshape((n, lp.elem_count() / n))?.sum(1)?)?;
+    values.iter_mut().zip(lp).for_each(|(v, lp)| *v = -lp);
+    Ok(())
 }
 
 /// A potential defined by a closure from the unconstrained vector, as a
@@ -108,7 +137,15 @@ where
             log_density,
         };
         let mut grad = vec![0.0; dim];
-        neg_value_and_grad(&p.log_density, &vec![0.0; dim], &mut grad, dtype, device)?;
+        neg_value_and_grad(
+            &p.log_density,
+            &vec![0.0; dim],
+            &[dim],
+            &mut [0.0],
+            &mut grad,
+            dtype,
+            device,
+        )?;
         Ok(p)
     }
 
@@ -132,12 +169,24 @@ where
     }
 
     fn value(&self, z: &[f64]) -> f64 {
-        neg_value(&self.log_density, z, self.dtype, &self.device)
-            .unwrap_or_else(|e| panic!("CandlePotential: log density failed: {e}"))
+        let mut v = [0.0];
+        neg_value(&self.log_density, z, &[z.len()], &mut v, self.dtype, &self.device)
+            .unwrap_or_else(|e| panic!("CandlePotential: log density failed: {e}"));
+        v[0]
     }
 
     fn value_and_grad(&self, z: &[f64], grad: &mut [f64]) -> f64 {
-        neg_value_and_grad(&self.log_density, z, grad, self.dtype, &self.device)
-            .unwrap_or_else(|e| panic!("CandlePotential: log density failed: {e}"))
+        let mut v = [0.0];
+        neg_value_and_grad(
+            &self.log_density,
+            z,
+            &[z.len()],
+            &mut v,
+            grad,
+            self.dtype,
+            &self.device,
+        )
+        .unwrap_or_else(|e| panic!("CandlePotential: log density failed: {e}"));
+        v[0]
     }
 }

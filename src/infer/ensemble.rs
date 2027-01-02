@@ -58,11 +58,12 @@ fn init_ensemble_state<P: Potential>(p: &P, zs: Vec<Vec<f64>>, num_warmup: usize
     );
     let dim = zs[0].len();
     let mut z = Vec::with_capacity(n * dim);
-    let mut log_density = Vec::with_capacity(n);
     for w in &zs {
         z.extend_from_slice(w);
-        log_density.push(-p.value(w));
     }
+    let mut log_density = vec![0.0; n];
+    p.value_batch(&z, &mut log_density);
+    log_density.iter_mut().for_each(|v| *v = -*v);
     EnsembleState {
         i: 0,
         num_warmup,
@@ -76,7 +77,7 @@ fn init_ensemble_state<P: Potential>(p: &P, zs: Vec<Vec<f64>>, num_warmup: usize
         n_expansions: 0,
         n_contractions: 0,
         perm: (0..n).collect(),
-        proposal: vec![0.0; dim],
+        proposal: vec![0.0; n.div_ceil(2) * dim],
     }
 }
 
@@ -160,18 +161,22 @@ impl<P: Potential> AIES<P> {
         rng: &mut ChainRng,
     ) -> usize {
         let d = st.dim;
-        let mut accepted = 0;
-        for &w in active {
-            let (log_factor, ok) = match self.move_ {
+        let m = active.len();
+        // Proposals depend only on the other half, so the whole half can be
+        // proposed first and evaluated in one call.
+        let mut log_factor = vec![0.0; m];
+        let mut log_u = vec![0.0; m];
+        for (slot, &w) in active.iter().enumerate() {
+            let proposal = &mut st.proposal[slot * d..(slot + 1) * d];
+            match self.move_ {
                 AiesMove::DE { sigma, g0 } => {
                     let g = g0.unwrap_or(2.38 / (2.0 * d as f64).sqrt());
                     let gamma: f64 = g + g * sigma * rng.sample::<f64, _>(StandardNormal);
                     let (j, k) = two_distinct(rng, inactive.len());
                     let (xj, xk) = (inactive[j], inactive[k]);
                     for i in 0..d {
-                        st.proposal[i] = st.z[w * d + i] + gamma * (st.z[xj * d + i] - st.z[xk * d + i]);
+                        proposal[i] = st.z[w * d + i] + gamma * (st.z[xj * d + i] - st.z[xk * d + i]);
                     }
-                    (0.0, true)
                 }
                 AiesMove::Stretch { a } => {
                     let u: f64 = rng.random();
@@ -179,18 +184,21 @@ impl<P: Potential> AIES<P> {
                     let r = inactive[rng.random_range(0..inactive.len())];
                     for i in 0..d {
                         let xr = st.z[r * d + i];
-                        st.proposal[i] = xr - (xr - st.z[w * d + i]) * zz;
+                        proposal[i] = xr - (xr - st.z[w * d + i]) * zz;
                     }
-                    ((d as f64 - 1.0) * zz.ln(), true)
+                    log_factor[slot] = (d as f64 - 1.0) * zz.ln();
                 }
-            };
-            if !ok {
-                continue;
             }
-            let lp_new = -self.potential.value(&st.proposal);
-            let log_accept = log_factor + lp_new - st.log_density[w];
-            if log_accept.is_finite() && rng.random::<f64>().ln() < log_accept {
-                st.z[w * d..(w + 1) * d].copy_from_slice(&st.proposal);
+            log_u[slot] = rng.random::<f64>().ln();
+        }
+        let mut u_new = vec![0.0; m];
+        self.potential.value_batch(&st.proposal[..m * d], &mut u_new);
+        let mut accepted = 0;
+        for (slot, &w) in active.iter().enumerate() {
+            let lp_new = -u_new[slot];
+            let log_accept = log_factor[slot] + lp_new - st.log_density[w];
+            if log_accept.is_finite() && log_u[slot] < log_accept {
+                st.z[w * d..(w + 1) * d].copy_from_slice(&st.proposal[slot * d..(slot + 1) * d]);
                 st.log_density[w] = lp_new;
                 accepted += 1;
             }
@@ -306,56 +314,85 @@ impl<P: Potential> ESS<P> {
 
     fn update_half(&self, st: &mut EnsembleState, active: &[usize], inactive: &[usize], rng: &mut ChainRng) {
         let d = st.dim;
-        let mut direction = vec![0.0; d];
-        let mut x = vec![0.0; d];
-        for &w in active {
+        let m = active.len();
+        // All walkers of the half step out and shrink in lockstep: each round
+        // evaluates one point for every walker that is still searching.
+        let mut direction = vec![0.0; m * d];
+        let mut log_height = vec![0.0; m];
+        let mut left = vec![0.0; m];
+        let mut right = vec![0.0; m];
+        for (slot, &w) in active.iter().enumerate() {
             // differential move: direction = 2 mu (x_j - x_k), j != k in the other half
             let (j, k) = two_distinct(rng, inactive.len());
             let (xj, xk) = (inactive[j], inactive[k]);
             for i in 0..d {
-                direction[i] = 2.0 * st.mu * (st.z[xj * d + i] - st.z[xk * d + i]);
+                direction[slot * d + i] = 2.0 * st.mu * (st.z[xj * d + i] - st.z[xk * d + i]);
             }
             let e: f64 = rng.sample(rand_distr::Exp1);
-            let log_height = st.log_density[w] - e;
-            let logp_at = |t: f64, x: &mut [f64], st: &EnsembleState| {
+            log_height[slot] = st.log_density[w] - e;
+            left[slot] = -rng.random::<f64>();
+            right[slot] = left[slot] + 1.0;
+        }
+        let mut values = vec![0.0; m];
+        // Evaluate the walkers in `slots` at offsets `t` along their slices;
+        // row `r` of the proposal buffer belongs to `slots[r]`.
+        let mut evaluate = |st: &mut EnsembleState, slots: &[usize], t: &dyn Fn(usize) -> f64| {
+            for (row, &slot) in slots.iter().enumerate() {
+                let w = active[slot];
                 for i in 0..d {
-                    x[i] = st.z[w * d + i] + t * direction[i];
+                    st.proposal[row * d + i] = st.z[w * d + i] + t(slot) * direction[slot * d + i];
                 }
-                -self.potential.value(x)
-            };
-            // stepping out
-            let mut left = -rng.random::<f64>();
-            let mut right = left + 1.0;
+            }
+            let n = slots.len();
+            self.potential
+                .value_batch(&st.proposal[..n * d], &mut values[..n]);
+            values[..n].iter().map(|u| -u).collect::<Vec<f64>>()
+        };
+        for (edge, step) in [(&mut left, -1.0), (&mut right, 1.0)] {
+            let mut searching: Vec<usize> = (0..m).collect();
             let mut iter = 0;
-            while iter < self.max_iter && logp_at(left, &mut x, st) > log_height {
-                left -= 1.0;
-                st.n_expansions += 1;
+            while iter < self.max_iter && !searching.is_empty() {
+                let lp = evaluate(st, &searching, &|slot| edge[slot]);
+                let mut row = 0;
+                searching.retain(|&slot| {
+                    let outside = lp[row] > log_height[slot];
+                    row += 1;
+                    if outside {
+                        edge[slot] += step;
+                    }
+                    outside
+                });
+                st.n_expansions += searching.len();
                 iter += 1;
             }
-            iter = 0;
-            while iter < self.max_iter && logp_at(right, &mut x, st) > log_height {
-                right += 1.0;
-                st.n_expansions += 1;
-                iter += 1;
+        }
+        let mut searching: Vec<usize> = (0..m).collect();
+        let mut t = vec![0.0; m];
+        let mut iter = 0;
+        while !searching.is_empty() {
+            for &slot in &searching {
+                t[slot] = left[slot] + (right[slot] - left[slot]) * rng.random::<f64>();
             }
-            // shrinking
-            iter = 0;
-            loop {
-                let t = left + (right - left) * rng.random::<f64>();
-                let lp = logp_at(t, &mut x, st);
-                if lp >= log_height || iter >= self.max_iter {
-                    st.z[w * d..(w + 1) * d].copy_from_slice(&x);
-                    st.log_density[w] = lp;
-                    break;
+            let lp = evaluate(st, &searching, &|slot| t[slot]);
+            let mut row = 0;
+            let (proposal, z, log_density) = (&st.proposal, &mut st.z, &mut st.log_density);
+            searching.retain(|&slot| {
+                let (r, w) = (row, active[slot]);
+                row += 1;
+                if lp[r] >= log_height[slot] || iter >= self.max_iter {
+                    z[w * d..(w + 1) * d].copy_from_slice(&proposal[r * d..(r + 1) * d]);
+                    log_density[w] = lp[r];
+                    return false;
                 }
-                if t < 0.0 {
-                    left = t;
+                if t[slot] < 0.0 {
+                    left[slot] = t[slot];
                 } else {
-                    right = t;
+                    right[slot] = t[slot];
                 }
-                st.n_contractions += 1;
-                iter += 1;
-            }
+                true
+            });
+            st.n_contractions += searching.len();
+            iter += 1;
         }
     }
 }
