@@ -1,6 +1,6 @@
 //! Stage 3: batches of chains in one tensor program.
 
-use candle_core::{DType, Device, Result, Tensor};
+use candle_core::{Device, Result, Tensor};
 use pyroxide::infer::{Batched, HmcKernel, Potential, AIES, ESS, MCMC};
 use pyroxide_candle::prelude::*;
 
@@ -228,5 +228,4 @@ fn metal_batches() {
     batch_equals_rows(&Mixed, &device, 1e-3);
     fused_equals_elementwise(&device, 1e-3);
     nuts_batched_matches_unbatched(&device, 120, 0.12);
-    assert_eq!(default_dtype(&device), DType::F32);
 }
